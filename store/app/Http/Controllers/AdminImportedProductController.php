@@ -447,7 +447,8 @@ class AdminImportedProductController extends Controller
             'is_storefront_pinned' => $validated['pinned'],
             'storefront_pinned_at' => $validated['pinned'] ? now() : null,
         ]);
-        \Illuminate\Support\Facades\Cache::forget('storefront_capped_product_ids_v5');
+        \Illuminate\Support\Facades\Cache::forget('storefront_capped_product_ids_v10_in-stock:photos');
+        \Illuminate\Support\Facades\Cache::forget('storefront_capped_product_ids_v10_in-stock:all');
         \Illuminate\Support\Facades\Cache::forget('menu_categories:v20:single-scan:photos');
         \Illuminate\Support\Facades\Cache::forget('menu_categories:v20:single-scan:all');
 

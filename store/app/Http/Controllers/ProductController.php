@@ -2541,7 +2541,9 @@ class ProductController extends Controller
     /** IDs from the same capped pool exposed by the default storefront catalog. */
     private function storefrontCappedProductIds(): array
     {
-        return Cache::remember('storefront_capped_product_ids_v9_in-stock', 1800, function (): array {
+        $photosOnly = !$this->storefrontShowsProductsWithoutImages();
+
+        return Cache::remember('storefront_capped_product_ids_v10_in-stock' . ($photosOnly ? ':photos' : ':all'), 1800, function () use ($photosOnly): array {
             $query = Product::query()
                 ->select('id')
                 ->where('vendor_id', 'TD SYNNEX')
@@ -2560,8 +2562,14 @@ class ProductController extends Controller
             }
             $this->applyCatalogCleanFilterToQuery($query);
 
+            // The pool size is the "All products" total, so it must use the
+            // same photo rule as the cards; otherwise hidden products are counted.
+            if ($photosOnly) {
+                $this->applyProductImageFilter($query, true);
+            }
+
             $query->orderByDesc('is_storefront_pinned');
-            if ($this->storefrontShowsProductsWithoutImages()) {
+            if (!$photosOnly) {
                 $query->orderByRaw('CASE WHEN (' . $this->hasUsableProductImageSql() . ') THEN 0 ELSE 1 END');
             }
 
