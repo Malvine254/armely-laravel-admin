@@ -653,6 +653,13 @@
 }
 .case-doc-table td + td { border-left: 1px solid var(--case-line); }
 .case-doc-table tr:nth-child(even) td { background: #f8fafc; }
+.case-doc-facts { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--case-line); }
+.case-doc-facts h4 { font-size: .78rem; letter-spacing: .12em; text-transform: uppercase; color: #2f5597; margin: 0 0 12px; }
+.case-doc-facts dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.case-doc-facts dl > div { background: #f5f8fd; border: 1px solid var(--case-line); padding: 12px 14px; }
+.case-doc-facts dt { font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; color: #6b7a93; font-weight: 700; margin-bottom: 4px; }
+.case-doc-facts dd { margin: 0; color: #1e3a6d; font-weight: 700; font-size: .92rem; }
+@media (max-width: 767px) { .case-doc-facts dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .case-doc-cta {
 	display: grid;
 	grid-template-columns: 1fr auto;
@@ -1969,6 +1976,22 @@ textarea.lead-field {
 									<h1 class="case-doc-headline">{{ $caseStudy->display_title }}</h1>
 									<p class="case-doc-intro">{{ $caseStudy->preview }}</p>
 								@endif
+								@if($isWhitePaperPage && empty($caseOnePagerDocument))
+									{{-- No structured preview uploaded yet: show honest facts + a way in, not invented content. --}}
+									<div class="case-doc-facts">
+										<h4>About this white paper</h4>
+										<dl>
+											<div><dt>Topic</dt><dd>{{ $caseStudy->technology_label ?? 'Microsoft Platform' }}</dd></div>
+											<div><dt>Format</dt><dd>PDF white paper</dd></div>
+											<div><dt>Published by</dt><dd>Armely</dd></div>
+											<div><dt>Access</dt><dd>Free, secure link by email</dd></div>
+										</dl>
+									</div>
+									<aside class="case-doc-cta">
+										<div><h4>Read the full white paper</h4><p>Request the complete PDF and we will email you a secure download link. No phone number required.</p></div>
+										<a href="#caseFullAccess">Get the PDF <i class="fa fa-arrow-down"></i></a>
+									</aside>
+								@endif
 								@if(!$isWhitePaperPage && $caseOnePagerPreviewUrl !== '')
 									<a class="case-onepager-source-link" href="{{ $caseOnePagerPreviewUrl }}" target="_blank" rel="noopener">
 										<i class="fa fa-up-right-from-square"></i> Open source one-pager PDF
@@ -2034,7 +2057,7 @@ textarea.lead-field {
 			</div>
 		</section>
 	@else
-	<section class="case-locked-band">
+	<section class="case-locked-band" id="caseFullAccess">
 		<div class="container">
 			<div class="case-section-head">
 				<span class="case-eyebrow-badge is-locked"><i class="fa fa-lock"></i> Full {{ $detailKindLabel }}</span>

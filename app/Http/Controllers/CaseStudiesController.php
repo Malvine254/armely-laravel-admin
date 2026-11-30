@@ -147,7 +147,8 @@ class CaseStudiesController extends Controller
 
     public function showResource(Request $request, string $slug)
     {
-        $paper = $this->staticResourceBySlug($slug) ?? $this->findWhitePaperBySlug($slug);
+        // A white paper uploaded in admin wins over a built-in sample with the same slug.
+        $paper = $this->findWhitePaperBySlug($slug) ?? $this->staticResourceBySlug($slug);
         if (!$paper) {
             abort(404);
         }
@@ -1112,7 +1113,7 @@ class CaseStudiesController extends Controller
         $viewModel->title = $title;
         $viewModel->display_title = $title;
         $viewModel->category = $category !== '' ? $category : 'White Paper';
-        $viewModel->technology_label = 'Microsoft Platform';
+        $viewModel->technology_label = $this->topicFilters()[(string) ($paper->topic ?? '')] ?? 'Microsoft Platform';
         $viewModel->listing_image = '';
         $viewModel->preview = $previewText;
         $viewModel->body = $previewSource;
@@ -1431,6 +1432,36 @@ class CaseStudiesController extends Controller
                 'title' => 'Microsoft Copilot Public Sector Guide',
                 'meta_description' => 'Armely public sector guidance for Microsoft Copilot readiness, governance, compliance, and responsible AI adoption across agencies.',
                 'body' => 'A public sector planning guide for agency CIOs and technology leaders. The preview covers governance, data protection, responsible AI controls, and adoption planning for Microsoft Copilot in regulated environments.',
+                // Preview generated from Armely's public-sector Copilot white paper PDF.
+                'one_pager_content' => 'EYEBROW: White Paper | Public Sector
+HEADLINE: Microsoft Copilot for Public Sector
+INTRO: An Executive Decision Guide for Agency and Institutional Leaders
+CHALLENGE: What Public Sector CXOs Need to Know Before They Approve
+- The ATO process for federal agencies adds 60 to 120 days to a deployment timeline that commercial organizations do not experience. Plan for this before committing to a go-live date.
+- GCC and GCC High environments carry feature limitations relative to commercial Copilot. Validate feature availability in the specific government cloud environment before scoping the deployment.
+- Privacy Act obligations, FOIA implications, and federal records law each create governance requirements that are unique to government. None of them can be addressed after the fact.
+- Government employees respond to mission-outcome framing, not productivity marketing. The communication and training strategy must reflect this or adoption will stall.
+- Section 508 accessibility compliance is a legal requirement for federal agencies. All training materials and any Copilot-adjacent tools must meet this standard before delivery.
+- Procurement must run through an approved contract vehicle. Confirm the vehicle before engaging an implementation partner or signing a statement of work.
+SOLUTION: Executive Summary
+Microsoft Copilot is one of the most consequential technology decisions a public sector leader will face in the next two years. The mission case is real: government knowledge workers who adopt Copilot effectively recapture one to two hours per day, meeting overhead drops, and institutional knowledge becomes accessible in seconds instead of requiring a senior colleague\'s time. Agencies that compress administrative cycle times redirect that capacity toward mission delivery. That is the case for investing.
+
+The risk in public sector is different in kind from commercial risk. Government AI deployments carry authorization obligations, statutory privacy requirements, records management law, procurement constraints, and workforce relations dynamics that do not exist in the private sector. A public sector leader who treats a Copilot deployment as a standard software rollout will encounter compliance gaps, authorization delays, and workforce objections that were entirely preventable with proper preparation.
+
+This paper is written for agency CIOs, state technology executives, university chief information officers, and the senior leaders who report to them. It does not recite product specifications. It covers the compliance landscape, the authorization sequencing, the governance requirements, and the human realities specific to government and institutional environments. Every section drives toward a decision a public sector executive actually has to make.
+TABLE: Inside this white paper
+# Section | What it covers
+Section 1 | What Copilot Does in a Government Context
+Section 2 | The Compliance Landscape
+Section 3 | Cloud Environment and Procurement
+Section 4 | Authorization and Pre-Deployment Readiness
+Section 5 | Governance Framework
+Section 6 | Deployment Framework
+Section 7 | Training That Works in Government
+Section 8 | Risk Management
+Section 9 | ROI and Mission Impact Measurement
+CTA: Engage Armely
+To discuss your commercial Copilot deployment, contact Armely at advisory@armely.com or visit www.armely.com to schedule an executive briefing. Our team is available for readiness assessments, full-program implementation, and advisory engagements scoped to where your organization is in the process.',
                 'topic' => 'ai-cognitive-services',
             ],
             'microsoft-copilot-commercial-cxo-guide' => [
