@@ -1866,6 +1866,126 @@ textarea.lead-field {
 	.case-locked-overlay { padding: 20px 14px; }
 	.case-locked-cta { width: 100%; }
 }
+
+/* ───────── White paper detail layout (wpx) ───────── */
+@media (min-width: 992px) {
+	.wpx-hero-layout {
+		grid-template-columns: minmax(0, 1.45fr) minmax(0, .8fr) !important;
+		gap: 56px !important;
+		align-items: center !important;
+	}
+}
+.wpx-cover { display: none; }
+@media (min-width: 992px) {
+	.wpx-cover { display: block; }
+}
+.wpx-cover-page {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	min-height: 330px;
+	padding: 26px 26px 20px;
+	background: #fff;
+	border-top: 6px solid #2f6fd0;
+	box-shadow: 0 30px 60px rgba(6, 18, 40, .45);
+	transform: rotate(-1.5deg);
+}
+.wpx-cover-brand { font-family: Arial, Helvetica, sans-serif; font-weight: 900; letter-spacing: .18em; color: #1e3a6d; font-size: .95rem; }
+.wpx-cover-kind { margin-top: 22px; font-size: .68rem; font-weight: 800; letter-spacing: .22em; text-transform: uppercase; color: #2f6fd0; }
+.wpx-cover-title { margin-top: 8px; font-family: Georgia, "Times New Roman", serif; font-size: 1.45rem; line-height: 1.2; font-weight: 700; color: #12294f; }
+.wpx-cover-sub { margin-top: 10px; font-size: .8rem; line-height: 1.5; color: #5b6b85; }
+.wpx-cover-foot { margin-top: auto; padding-top: 16px; border-top: 1px solid #e1e8f3; font-size: .7rem; color: #8a97ad; letter-spacing: .06em; }
+.wpx-cover-facts { list-style: none; margin: 22px 0 0; padding: 0; display: grid; gap: 8px; }
+.wpx-cover-facts li { color: rgba(226, 236, 255, .9); font-size: .88rem; font-weight: 600; }
+.wpx-cover-facts i { width: 20px; color: #8fc0ff; }
+
+.wpx-preview-label { display: flex; justify-content: center; margin: 22px 0 18px; }
+
+/* Document body */
+.wpx-doc::after { display: none !important; }
+.wpx-doc .wpx-summary,
+.wpx-doc .wpx-points,
+.wpx-doc .wpx-inside { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--case-line); }
+.wpx-doc .wpx-summary h4,
+.wpx-doc .wpx-points h4,
+.wpx-doc .wpx-inside h4 {
+	margin: 0 0 12px;
+	color: var(--case-blue);
+	font-family: Arial, Helvetica, sans-serif;
+	font-size: .82rem;
+	line-height: 1.35;
+	font-weight: 900;
+	letter-spacing: .08em;
+	text-transform: uppercase;
+}
+.wpx-doc .wpx-summary p { max-width: 76ch; margin: 0 0 12px; color: #334155; }
+.wpx-doc .wpx-summary p:first-of-type { font-size: 1.04rem; color: #1f2f4a; }
+
+.wpx-points-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.wpx-points-grid li {
+	display: grid;
+	grid-template-columns: 34px minmax(0, 1fr);
+	gap: 10px;
+	padding: 14px 16px;
+	background: #f6f9fd;
+	border: 1px solid var(--case-line);
+	border-left: 3px solid var(--case-blue);
+}
+.wpx-points-grid p { margin: 0; font-size: .9rem; line-height: 1.55; color: #26354d; }
+.wpx-point-num { font-family: Georgia, serif; font-size: 1.15rem; font-weight: 700; color: var(--case-blue); line-height: 1.2; }
+
+.wpx-inside-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.wpx-inside-grid li { padding: 12px 14px; border: 1px solid var(--case-line); background: #fff; }
+.wpx-inside-grid span { display: block; font-size: .68rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #8a97ad; margin-bottom: 3px; }
+.wpx-inside-grid strong { display: block; font-size: .9rem; line-height: 1.35; color: #12294f; }
+
+@media (max-width: 767px) {
+	.wpx-points-grid { grid-template-columns: minmax(0, 1fr); }
+	.wpx-inside-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 768px) and (max-width: 991px) {
+	.wpx-inside-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Gate: clean two-column panel instead of the blurred mock document */
+.wpx-gate {
+	display: grid;
+	grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+	gap: 28px;
+	align-items: center;
+	max-width: 980px;
+	margin: 0 auto;
+	padding: 30px;
+	background: #fff;
+	border: 1px solid #dfe7f3;
+	border-radius: 16px;
+	box-shadow: 0 18px 40px rgba(18, 41, 79, .08);
+}
+.wpx-gate-copy h3 { margin: 0 0 8px; font-size: 1.4rem; font-weight: 800; color: #12294f; }
+.wpx-gate-copy p { margin: 0 0 14px; color: #5b6b85; }
+.wpx-gate-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.wpx-gate-points li { font-weight: 700; color: #1f2f4a; font-size: .95rem; }
+.wpx-gate-points i { color: #2f7d57; margin-right: 8px; }
+.wpx-gate-action {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+	gap: 12px;
+	padding: 26px 20px;
+	background: #f5f8fd;
+	border-radius: 12px;
+}
+.wpx-gate-icon {
+	display: inline-flex; align-items: center; justify-content: center;
+	width: 56px; height: 56px; border-radius: 14px;
+	background: #fff; border: 1px solid #dfe7f3; color: #c0392b; font-size: 1.6rem;
+}
+.wpx-gate-action .case-locked-cta { width: 100%; }
+.wpx-gate-action .case-locked-note { margin: 0; }
+@media (max-width: 767px) {
+	.wpx-gate { grid-template-columns: minmax(0, 1fr); padding: 20px; }
+}
 </style>
 @endpush
 
@@ -1876,7 +1996,7 @@ textarea.lead-field {
 	<section class="case-detail-hero">
 		<div class="container">
 			<a class="case-back-link text-light" href="{{ ($isWhitePaperPage ?? false) ? route('case-studies.index') . '#white-papers' : route('case-studies.index') }}"><i class="fa fa-arrow-left"></i> Back to {{ $detailPluralLabel }}</a>
-			<div class="case-hero-layout">
+			<div class="case-hero-layout wpx-hero-layout">
 				<div>
 					<div class="case-detail-eyebrow"><i class="fa fa-layer-group"></i> {{ $caseStudy->category ?? $detailKindLabel }}</div>
 					<h1 class="case-detail-title">{{ $caseStudy->display_title }}</h1>
@@ -1887,6 +2007,20 @@ textarea.lead-field {
 					</div>
 					<div class="case-share-toast" id="caseShareToast" aria-live="polite"></div>
 				</div>
+				<aside class="wpx-cover" aria-hidden="true">
+					<div class="wpx-cover-page">
+						<div class="wpx-cover-brand">ARMELY</div>
+						<div class="wpx-cover-kind">White Paper</div>
+						<div class="wpx-cover-title">{{ $caseOnePagerDocument['headline'] ?? $caseStudy->display_title }}</div>
+						@if(!empty($caseOnePagerDocument['intro']))<div class="wpx-cover-sub">{{ $caseOnePagerDocument['intro'] }}</div>@endif
+						<div class="wpx-cover-foot">armely.com</div>
+					</div>
+					<ul class="wpx-cover-facts">
+						<li><i class="fa fa-eye"></i> Free preview below</li>
+						<li><i class="fa fa-envelope"></i> Full PDF by secure link</li>
+						<li><i class="fa fa-phone-slash"></i> No phone number needed</li>
+					</ul>
+				</aside>
 			</div>
 		</div>
 	</section>
@@ -1907,16 +2041,14 @@ textarea.lead-field {
 		<section class="case-preview-band{{ $caseDocumentMode ? ' is-document' : '' }}" id="caseOnePager">
 			<div class="container">
 				@if($isWhitePaperPage)
-					<div class="case-section-head">
+					<div class="wpx-preview-label">
 						<span class="case-eyebrow-badge is-free"><i class="fa fa-unlock"></i> Free preview &mdash; no email needed</span>
-						<h2>{{ $casePreviewSectionTitle }}</h2>
-						<p>{{ $casePreviewSectionDescription }}</p>
 					</div>
 				@endif
 				<div class="case-preview-shell case-full-case-study">
 					<div class="case-full-case-study-card case-onepager-card{{ $caseDocumentMode ? ' is-document' : '' }}" aria-label="{{ $casePreviewSectionTitle }} preview">
 						@if($caseRenderDocument)
-							<article class="case-onepager-text">
+							<article class="case-onepager-text{{ $isWhitePaperPage ? ' wpx-doc' : '' }}">
 								<div class="case-doc-brandbar">
 									<strong class="case-doc-brand">ARMELY</strong>
 									<span>{{ $caseOnePagerDocument['eyebrow'] ?? $detailKindLabel }}</span>
@@ -1928,6 +2060,51 @@ textarea.lead-field {
 											<p class="case-doc-intro">{{ $caseOnePagerDocument['intro'] }}</p>
 										@endif
 									</header>
+									@if($isWhitePaperPage)
+										{{-- White papers read top-down: summary, key points, what is inside. --}}
+										@if(!empty($caseOnePagerDocument['solution']))
+											<section class="wpx-summary">
+												<h4>{{ $caseOnePagerDocument['solution_heading'] ?? 'Executive summary' }}</h4>
+												@foreach((array) $caseOnePagerDocument['solution'] as $paragraph)
+													<p>{{ $paragraph }}</p>
+												@endforeach
+											</section>
+										@endif
+										@if(!empty($caseOnePagerDocument['challenges']))
+											<section class="wpx-points">
+												<h4>{{ $caseOnePagerDocument['challenge_heading'] ?? 'Key points' }}</h4>
+												<ol class="wpx-points-grid">
+													@foreach((array) $caseOnePagerDocument['challenges'] as $point)
+														<li><span class="wpx-point-num">{{ str_pad((string) $loop->iteration, 2, '0', STR_PAD_LEFT) }}</span><p>{{ $point }}</p></li>
+													@endforeach
+												</ol>
+											</section>
+										@endif
+										@if(!empty($caseOnePagerDocument['comparisons']) && !empty($caseOnePagerDocument['table_neutral']))
+											<section class="wpx-inside">
+												<h4>{{ $caseOnePagerDocument['table_heading'] ?? 'Inside this white paper' }}</h4>
+												<ul class="wpx-inside-grid">
+													@foreach($caseOnePagerDocument['comparisons'] as $row)
+														<li><span>{{ $row['before'] }}</span><strong>{{ $row['after'] }}</strong></li>
+													@endforeach
+												</ul>
+											</section>
+										@elseif(!empty($caseOnePagerDocument['comparisons']))
+											<section class="case-doc-comparison">
+												<h4>{{ $caseOnePagerDocument['table_heading'] ?? 'At a glance' }}</h4>
+												<div class="case-doc-table-wrap">
+													<table class="case-doc-table">
+														<thead><tr><th>{{ $caseOnePagerDocument['before_heading'] ?? 'Before' }}</th><th>{{ $caseOnePagerDocument['after_heading'] ?? 'After' }}</th></tr></thead>
+														<tbody>
+															@foreach($caseOnePagerDocument['comparisons'] as $comparison)
+																<tr><td>{{ $comparison['before'] }}</td><td>{{ $comparison['after'] }}</td></tr>
+															@endforeach
+														</tbody>
+													</table>
+												</div>
+											</section>
+										@endif
+									@else
 									@if(!empty($caseOnePagerDocument['challenges']) || !empty($caseOnePagerDocument['solution']))
 										<div class="case-doc-two-column">
 											<section class="case-doc-panel">
@@ -1960,6 +2137,7 @@ textarea.lead-field {
 												</table>
 											</div>
 										</section>
+									@endif
 									@endif
 									@if(!empty($caseOnePagerDocument['cta_heading']))
 										<aside class="case-doc-cta">
@@ -2068,48 +2246,22 @@ textarea.lead-field {
 				<p>The one-pager above is yours free. Request the full {{ strtolower($detailKindLabel) }} for the complete challenge, solution approach, and quantified results.</p>
 				@endif
 			</div>
-			<div class="case-locked-shell">
-				<div class="case-locked-card">
-					<div class="case-locked-doc" aria-hidden="true">
-						<div class="case-mock-hero">
-							<div class="case-mock-title">{{ $caseStudy->display_title }}</div>
-							<div class="case-mock-summary">{{ $caseStudy->preview }}</div>
-						</div>
-						<div class="case-mock-metrics">
-							<div class="case-mock-metric"><strong>&bull;&bull;&bull;</strong><span>Reporting speed</span></div>
-							<div class="case-mock-metric"><strong>&bull;&bull;&bull;</strong><span>Manual effort</span></div>
-							<div class="case-mock-metric"><strong>&bull;&bull;&bull;</strong><span>Time to insight</span></div>
-						</div>
-						<div class="case-mock-section">
-							<h4>The challenge</h4>
-							<div class="case-mock-line long"></div>
-							<div class="case-mock-line mid"></div>
-							<div class="case-mock-line short"></div>
-						</div>
-						<div class="case-mock-section">
-							<h4>The solution</h4>
-							<div class="case-mock-line long"></div>
-							<div class="case-mock-line mid"></div>
-							<div class="case-mock-line long"></div>
-							<div class="case-mock-line short"></div>
-						</div>
-					</div>
-					<div class="case-locked-overlay">
-						<div class="case-locked-inner">
-							<span class="case-lock-badge"><i class="fa fa-lock"></i></span>
-							<h3>Get the full {{ strtolower($detailKindLabel) }}</h3>
-							<p>{{ $detailModalCopy }}</p>
-							<ul class="case-locked-points">
-								<li><i class="fa fa-check"></i> {{ $isWhitePaperPage ? 'Every section, in full detail' : 'Full challenge, approach, and architecture' }}</li>
-								<li><i class="fa fa-check"></i> {{ $isWhitePaperPage ? 'Decision frameworks, checklists, and tables' : 'Quantified business outcomes and results' }}</li>
-								<li><i class="fa fa-check"></i> Secure PDF link emailed instantly</li>
-							</ul>
-							<button type="button" class="case-locked-cta" data-open-case-modal>
-								<i class="fa fa-unlock-keyhole"></i> {{ $detailPrimaryActionLabel }}
-							</button>
-							<p class="case-locked-note">No phone number required. The link expires in 24 hours.</p>
-						</div>
-					</div>
+			<div class="wpx-gate">
+				<div class="wpx-gate-copy">
+					<h3>Get the full {{ strtolower($detailKindLabel) }}</h3>
+					<p>{{ $detailModalCopy }}</p>
+					<ul class="wpx-gate-points">
+						<li><i class="fa fa-check"></i> {{ $isWhitePaperPage ? 'Every section, in full detail' : 'Full challenge, approach, and architecture' }}</li>
+						<li><i class="fa fa-check"></i> {{ $isWhitePaperPage ? 'Decision frameworks, checklists, and tables' : 'Quantified business outcomes and results' }}</li>
+						<li><i class="fa fa-check"></i> Secure PDF link emailed instantly</li>
+					</ul>
+				</div>
+				<div class="wpx-gate-action">
+					<span class="wpx-gate-icon"><i class="fa fa-file-pdf"></i></span>
+					<button type="button" class="case-locked-cta" data-open-case-modal>
+						<i class="fa fa-unlock-keyhole"></i> {{ $detailPrimaryActionLabel }}
+					</button>
+					<p class="case-locked-note">No phone number required. The link expires in 24 hours.</p>
 				</div>
 			</div>
 		</div>
