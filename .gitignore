@@ -38,7 +38,3 @@ Thumbs.db
 !**/.env.example
 !storage/app/geoip/
 !storage/app/geoip/GeoLite2-Country.mmdb
-
-# Local dependency bundles / scratch scripts
-/vendor-production.zip
-/tmp_*.php
