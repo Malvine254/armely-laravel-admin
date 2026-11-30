@@ -105,6 +105,8 @@
     @endif
     
     @stack('styles')
+    {{-- Shared page-header look; after page styles so it normalises them. --}}
+    <link rel="stylesheet" href="{{ asset('css/page-hero.css') }}?v={{ file_exists(public_path('css/page-hero.css')) ? filemtime(public_path('css/page-hero.css')) : '' }}">
     @stack('head')
 
     <script>

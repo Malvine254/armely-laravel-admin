@@ -399,3 +399,13 @@ html body .case-filter-chip.active .csx-chip-count,
 html body .resource-topic-list li.active .csx-chip-count { color: var(--csx-blue); }
 html body .case-filter-column .case-filter-chip,
 html body .resource-topic-list li a.case-filter-chip { display: flex !important; align-items: center !important; }
+
+/* Align the page width with the rest of the site (was edge-to-edge 1440px). */
+html body .csx-intro .container,
+html body .csx-cta .container,
+html body .case-studies-section > .container,
+html body .white-papers-section > .container {
+    max-width: 1240px !important;
+    padding-left: 20px !important;
+    padding-right: 20px !important;
+}
