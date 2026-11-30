@@ -619,33 +619,39 @@
     text-decoration: none;
 }
 
-/* Recording Button (Past Events) */
+/* Recording Button (Past Events): brand outline, fills on hover */
 .btn-recording {
-    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%) !important;
-    color: #fff;
-    box-shadow: 0 5px 15px rgba(245, 158, 11, 0.3);
+    background: #fff !important;
+    color: #2f5597 !important;
+    border: 1px solid #c5d5ee !important;
+    box-shadow: none;
 }
+.event-card-footer a.btn-event-action.btn-recording .btn-icon,
+.event-card-footer a.btn-event-action.btn-recording .btn-text { color: inherit !important; }
 
 .btn-recording:hover {
-    background: linear-gradient(135deg, #d97706 0%, #f59e0b 100%) !important;
+    background: #2f5597 !important;
+    border-color: #2f5597 !important;
+    color: #fff !important;
     transform: translateY(-2px);
-    box-shadow: 0 8px 20px rgba(245, 158, 11, 0.4);
-    color: #fff;
+    box-shadow: 0 8px 20px rgba(47, 85, 151, 0.25);
     text-decoration: none;
 }
 
-/* No Recording Button */
+/* No Recording (Past Events): quiet, informational, not an error */
 .btn-no-recording {
-    background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%) !important;
-    color: #fff;
-    box-shadow: 0 5px 15px rgba(220, 38, 38, 0.3);
-    cursor: not-allowed;
-    opacity: 0.8;
+    background: #f1f4f9 !important;
+    color: #6b7a93 !important;
+    border: 1px dashed #cfd8e6 !important;
+    box-shadow: none;
+    cursor: default;
 }
+.event-card-footer .btn-event-action.btn-no-recording .btn-icon,
+.event-card-footer .btn-event-action.btn-no-recording .btn-text { color: inherit !important; }
 
 .btn-no-recording:hover {
-    background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%) !important;
-    color: #fff;
+    background: #f1f4f9 !important;
+    color: #6b7a93 !important;
     text-decoration: none;
     transform: none;
 }
@@ -819,3 +825,9 @@
         box-shadow: 0 5px 25px rgba(47, 85, 151, 0.5);
     }
 }
+
+/* Past-event header replaces the zeroed countdown */
+.event-past-status { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; color: #fff; }
+.event-past-status i { font-size: 1.35rem; opacity: .9; }
+.event-past-status strong { display: block; font-size: .95rem; font-weight: 700; line-height: 1.2; }
+.event-past-status span { display: block; font-size: .72rem; letter-spacing: 1.2px; text-transform: uppercase; color: rgba(255,255,255,.75); }

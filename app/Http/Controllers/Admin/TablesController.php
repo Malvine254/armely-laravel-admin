@@ -1356,6 +1356,7 @@ class TablesController extends Controller
                 DB::table('industry_listings')->where('id', $request->id)->update($data);
             }
             $caseStudy = DB::table('industry_listings')->where('id', $request->id)->first();
+            $this->forgetCaseStudyListingCaches();
             ActivityLogger::log('update', 'CaseStudy', $request->id, 'Updated case study ' . ($caseStudy->category ?? ''));
             return response()->json(['success' => true, 'message' => 'Case study updated successfully', 'data' => $caseStudy]);
         }
@@ -1371,9 +1372,16 @@ class TablesController extends Controller
             DB::table('white_paper')->where('id', $request->id)->delete();
         }
 
+        $this->forgetCaseStudyListingCaches();
         ActivityLogger::log('create', 'CaseStudy', $id, 'Created case study ' . ($caseStudy->category ?? ''));
         app(NewsletterNotificationService::class)->sendCaseStudyNotification($caseStudy);
         return response()->json(['success' => true, 'message' => 'Case study created successfully', 'data' => $caseStudy]);
+    }
+
+    /** Public /case-studies caches filter counts; drop them so admin edits show immediately. */
+    private function forgetCaseStudyListingCaches(): void
+    {
+        Cache::forget('case_studies_filter_counts_v1');
     }
 
     public function deleteCaseStudy($id)
@@ -1383,6 +1391,7 @@ class TablesController extends Controller
         }
 
         DB::table('industry_listings')->where('id', $id)->delete();
+        $this->forgetCaseStudyListingCaches();
         ActivityLogger::log('delete', 'CaseStudy', $id, 'Deleted case study #' . $id);
         return response()->json(['success' => true, 'message' => 'Case study deleted successfully']);
     }
@@ -1444,6 +1453,7 @@ class TablesController extends Controller
                 DB::table('white_paper')->where('id', $request->id)->update($data);
             }
             $whitePaper = DB::table('white_paper')->where('id', $request->id)->first();
+            $this->forgetCaseStudyListingCaches();
             ActivityLogger::log('update', 'WhitePaper', $request->id, 'Updated white paper ' . ((string) ($whitePaper->{$titleColumn} ?? '')));
             return response()->json(['success' => true, 'message' => 'White paper updated successfully', 'data' => $whitePaper]);
         }
@@ -1471,6 +1481,7 @@ class TablesController extends Controller
             DB::table('industry_listings')->where('id', $request->id)->delete();
         }
 
+        $this->forgetCaseStudyListingCaches();
         ActivityLogger::log('create', 'WhitePaper', $id, 'Created white paper ' . ((string) ($whitePaper->{$titleColumn} ?? '')));
         app(NewsletterNotificationService::class)->sendWhitePaperNotification($whitePaper);
         return response()->json(['success' => true, 'message' => 'White paper created successfully', 'data' => $whitePaper]);
@@ -1483,6 +1494,7 @@ class TablesController extends Controller
         }
 
         DB::table('white_paper')->where('id', $id)->delete();
+        $this->forgetCaseStudyListingCaches();
         ActivityLogger::log('delete', 'WhitePaper', $id, 'Deleted white paper #' . $id);
         return response()->json(['success' => true, 'message' => 'White paper deleted successfully']);
     }

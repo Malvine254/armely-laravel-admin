@@ -64,8 +64,25 @@ class CaseStudiesController extends Controller
             'technologies' => $libraryStudies->flatMap(fn ($c) => (array) ($c->technology_filters ?? []))->filter()->unique()->count(),
         ];
 
+        // Only offer filters that lead somewhere: drop technologies/categories with zero
+        // matching items (the selected one is always kept so it can be cleared).
+        $optionCounts = $this->filterOptionCounts();
+        $selectedTopicKey = (string) $request->query('case_topic', $request->query('topic', ''));
+        $selectedWhiteTopicKey = (string) $request->query('white_topic', '');
+        $keepNonEmpty = static function (array $filters, array $counts, string $selected): array {
+            return array_filter(
+                $filters,
+                static fn ($label, $key) => ($counts[$key] ?? 0) > 0 || $key === $selected,
+                ARRAY_FILTER_USE_BOTH
+            );
+        };
+
         return view('case-studies.index', [
             'libraryStats' => $libraryStats,
+            'filterCounts' => $optionCounts,
+            'caseTopicFilters' => $keepNonEmpty($this->topicFilters(), $optionCounts['case_topics'], $selectedTopicKey),
+            'caseIndustryFilters' => $keepNonEmpty($this->industryFilters(), $optionCounts['case_industries'], $selectedIndustry),
+            'whiteTopicFilters' => $keepNonEmpty($this->topicFilters(), $optionCounts['white_topics'], $selectedWhiteTopicKey),
             'caseStudies' => $caseStudies,
             'whitePapers' => $whitePapers,
             'recaptchaSiteKey' => config('services.recaptcha.site_key', ''),
@@ -1168,6 +1185,37 @@ class CaseStudiesController extends Controller
             }
 
             return $this->defaultIndustryFilters();
+        });
+    }
+
+    /**
+     * Item counts per filter option, computed with the same queries the listing uses
+     * so a non-zero count always means clicking the option shows results.
+     *
+     * @return array{case_topics: array<string,int>, case_industries: array<string,int>, white_topics: array<string,int>}
+     */
+    private function filterOptionCounts(): array
+    {
+        return Cache::remember('case_studies_filter_counts_v1', now()->addMinutes(10), function (): array {
+            $counts = ['case_topics' => [], 'case_industries' => [], 'white_topics' => []];
+
+            try {
+                foreach (array_keys($this->topicFilters()) as $key) {
+                    $counts['case_topics'][$key] = $this->allCaseStudies(Request::create('/case-studies', 'GET', ['case_topic' => $key]))->count();
+                    $counts['white_topics'][$key] = $this->allWhitePapers(Request::create('/case-studies', 'GET', ['white_topic' => $key]))->count();
+                }
+                foreach (array_keys($this->industryFilters()) as $key) {
+                    $counts['case_industries'][$key] = $this->allCaseStudies(Request::create('/case-studies', 'GET', ['industry' => $key]))->count();
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Case study filter counts failed; showing all filters', ['error' => $e->getMessage()]);
+                // Fall back to "everything has results" so filters never disappear on an error.
+                $counts['case_topics'] = array_fill_keys(array_keys($this->topicFilters()), 1);
+                $counts['white_topics'] = $counts['case_topics'];
+                $counts['case_industries'] = array_fill_keys(array_keys($this->industryFilters()), 1);
+            }
+
+            return $counts;
         });
     }
 

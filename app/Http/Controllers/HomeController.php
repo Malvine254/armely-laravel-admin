@@ -148,7 +148,7 @@ class HomeController extends Controller
                     $buttonHref = $recordedUrl ?: '#';
                     $buttonClass = 'btn-recording';
                     $buttonIcon = '<i class="icofont-play-alt-2"></i>';
-                    $buttonStyle = 'background: orange !important;';
+                    $buttonStyle = '';
                     $buttonDisabled = false;
 
                     if (!$eventDate) {
@@ -165,11 +165,11 @@ class HomeController extends Controller
                         $buttonIcon = '<i class="icofont-ui-calendar"></i>';
                         $buttonStyle = '';
                     } elseif ($recordedUrl === '') {
-                        $buttonText = 'No Recording Link';
+                        $buttonText = 'Recording not available';
                         $buttonHref = '#';
                         $buttonClass = 'btn-no-recording';
-                        $buttonIcon = '<i class="icofont-close-circled"></i>';
-                        $buttonStyle = 'background: red !important;';
+                        $buttonIcon = '<i class="icofont-info-circle"></i>';
+                        $buttonStyle = '';
                         $buttonDisabled = true;
                     }
 
@@ -189,6 +189,7 @@ class HomeController extends Controller
                         'url' => $eventUrl,
                         'recorded_url' => $recordedUrl,
                         'event_timestamp' => $eventTimestamp,
+                        'is_past' => $eventDate && $eventTimestamp <= $currentTimestamp,
                         'formatted_date' => $formattedDate,
                         // Decode editor-generated entities before Blade safely
                         // escapes the plain-text card copy. Without this,

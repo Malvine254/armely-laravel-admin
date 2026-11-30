@@ -385,3 +385,17 @@ html body .csx-cta-btn:hover { color: var(--csx-navy); text-decoration: none; tr
     html body .case-studies-section .case-study-card.cs-card,
     html body .white-papers-section .white-paper-card.cs-card { transition: none !important; }
 }
+
+/* Item count beside each filter option */
+html body .csx-chip-count {
+    margin-left: auto;
+    padding-left: 10px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: #8a97ad;
+    font-variant-numeric: tabular-nums;
+}
+html body .case-filter-chip.active .csx-chip-count,
+html body .resource-topic-list li.active .csx-chip-count { color: var(--csx-blue); }
+html body .case-filter-column .case-filter-chip,
+html body .resource-topic-list li a.case-filter-chip { display: flex !important; align-items: center !important; }

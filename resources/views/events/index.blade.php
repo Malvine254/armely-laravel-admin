@@ -62,6 +62,15 @@
                 <div class="col-lg-4 col-md-6 col-12 mb-4">
                     <div class="modern-event-card">
                         <div class="event-card-header default-background">
+                            @if(!empty($event->is_past))
+                            <div class="event-past-status">
+                                <i class="{{ $event->button_class === 'btn-recording' ? 'icofont-play-alt-2' : 'icofont-check-circled' }}" aria-hidden="true"></i>
+                                <div>
+                                    <span>Past event</span>
+                                    <strong>{{ $event->button_class === 'btn-recording' ? 'Watch on demand' : 'Event ended' }}</strong>
+                                </div>
+                            </div>
+                            @else
                             <div class="countdown-wrapper">
                                 <div class="countdown-label">Event Countdown</div>
                                 <div class="countdown-timer" id="countdown-{{ $event->event_timestamp ?? 'pending-'.$event->id }}">
@@ -74,6 +83,7 @@
                                     <span class="time-block"><span class="time-value">00</span><span class="time-label">Sec</span></span>
                                 </div>
                             </div>
+                            @endif
                         </div>
                         
                         <div class="event-card-body">

@@ -639,8 +639,8 @@
 					<div class="case-filter-label">Technology</div>
 					<div class="case-filter-list">
 						<a class="case-filter-chip {{ $selectedTopic === '' ? 'active' : '' }}" data-filter-scope="case" data-filter-group="topic" data-filter-value="" href="{{ route('case-studies.index', array_filter(['industry' => $selectedIndustry, 'white_topic' => $selectedWhiteTopic])) }}">All technologies</a>
-						@foreach($topicFilters as $key => $label)
-							<a class="case-filter-chip {{ $selectedTopic === $key ? 'active' : '' }}" data-filter-scope="case" data-filter-group="topic" data-filter-value="{{ $key }}" href="{{ route('case-studies.index', array_filter(['industry' => $selectedIndustry, 'case_topic' => $key, 'white_topic' => $selectedWhiteTopic])) }}">{{ $label }}</a>
+						@foreach(($caseTopicFilters ?? $topicFilters) as $key => $label)
+							<a class="case-filter-chip {{ $selectedTopic === $key ? 'active' : '' }}" data-filter-scope="case" data-filter-group="topic" data-filter-value="{{ $key }}" href="{{ route('case-studies.index', array_filter(['industry' => $selectedIndustry, 'case_topic' => $key, 'white_topic' => $selectedWhiteTopic])) }}">{{ $label }}@if(isset($filterCounts['case_topics'][$key]))<span class="csx-chip-count">{{ $filterCounts['case_topics'][$key] }}</span>@endif</a>
 						@endforeach
 					</div>
 				</div>
@@ -648,8 +648,8 @@
 					<div class="case-filter-label">Category</div>
 					<div class="case-filter-list">
 						<a class="case-filter-chip {{ $selectedIndustry === '' ? 'active' : '' }}" data-filter-scope="case" data-filter-group="industry" data-filter-value="" href="{{ route('case-studies.index', array_filter(['case_topic' => $selectedTopic, 'white_topic' => $selectedWhiteTopic])) }}">All categories</a>
-						@foreach($industryFilters as $key => $label)
-							<a class="case-filter-chip {{ $selectedIndustry === $key ? 'active' : '' }}" data-filter-scope="case" data-filter-group="industry" data-filter-value="{{ $key }}" href="{{ route('case-studies.index', array_filter(['industry' => $key, 'case_topic' => $selectedTopic, 'white_topic' => $selectedWhiteTopic])) }}">{{ $label }}</a>
+						@foreach(($caseIndustryFilters ?? $industryFilters) as $key => $label)
+							<a class="case-filter-chip {{ $selectedIndustry === $key ? 'active' : '' }}" data-filter-scope="case" data-filter-group="industry" data-filter-value="{{ $key }}" href="{{ route('case-studies.index', array_filter(['industry' => $key, 'case_topic' => $selectedTopic, 'white_topic' => $selectedWhiteTopic])) }}">{{ $label }}@if(isset($filterCounts['case_industries'][$key]))<span class="csx-chip-count">{{ $filterCounts['case_industries'][$key] }}</span>@endif</a>
 						@endforeach
 					</div>
 				</div>
@@ -828,9 +828,9 @@
 					<li class="{{ $selectedWhiteTopic === '' ? 'active' : '' }}">
 						<a class="case-filter-chip js-filter-chip {{ $selectedWhiteTopic === '' ? 'active' : '' }}" data-filter-scope="white" data-filter-group="topic" data-filter-value="" href="{{ route('case-studies.index', array_filter(['industry' => $selectedIndustry, 'case_topic' => $selectedTopic])) }}#white-papers">All topics</a>
 					</li>
-					@foreach($topicFilters as $key => $label)
+					@foreach(($whiteTopicFilters ?? $topicFilters) as $key => $label)
 						<li class="{{ $selectedWhiteTopic === $key ? 'active' : '' }}">
-							<a class="case-filter-chip js-filter-chip {{ $selectedWhiteTopic === $key ? 'active' : '' }}" data-filter-scope="white" data-filter-group="topic" data-filter-value="{{ $key }}" href="{{ route('case-studies.index', array_filter(['industry' => $selectedIndustry, 'case_topic' => $selectedTopic, 'white_topic' => $key])) }}#white-papers">{{ $label }}</a>
+							<a class="case-filter-chip js-filter-chip {{ $selectedWhiteTopic === $key ? 'active' : '' }}" data-filter-scope="white" data-filter-group="topic" data-filter-value="{{ $key }}" href="{{ route('case-studies.index', array_filter(['industry' => $selectedIndustry, 'case_topic' => $selectedTopic, 'white_topic' => $key])) }}#white-papers">{{ $label }}@if(isset($filterCounts['white_topics'][$key]))<span class="csx-chip-count">{{ $filterCounts['white_topics'][$key] }}</span>@endif</a>
 						</li>
 					@endforeach
 				</ul>
