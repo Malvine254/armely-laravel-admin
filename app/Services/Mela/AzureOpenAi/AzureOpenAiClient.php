@@ -186,6 +186,8 @@ class AzureOpenAiClient
                 'deployment' => $deployment,
                 'status' => $response->status(),
                 'error_code' => (string) data_get($response->json(), 'error.code', ''),
+                'error_param' => (string) data_get($response->json(), 'error.param', ''),
+                'error_message' => mb_substr((string) data_get($response->json(), 'error.message', ''), 0, 300),
             ], 'warning');
 
             throw new MelaAiException(
@@ -206,6 +208,14 @@ class AzureOpenAiClient
     {
         $param = (string) data_get($response->json(), 'error.param', '');
         $message = strtolower((string) data_get($response->json(), 'error.message', ''));
+
+        // Reasoning models (e.g. gpt-6-sol) reject function tools on chat/completions unless reasoning is off.
+        if ($param === 'reasoning_effort' && ($payload['reasoning_effort'] ?? null) !== 'none' && str_contains($message, "'none'")) {
+            $payload['reasoning_effort'] = 'none';
+            $this->rememberProfile($deployment, 'reasoning_none');
+
+            return $payload;
+        }
 
         if ($param === '' || !array_key_exists($param, $payload)) {
             return null;
@@ -235,6 +245,8 @@ class AzureOpenAiClient
             if ($rule === 'rename_max_tokens' && isset($payload['max_tokens'])) {
                 $payload['max_completion_tokens'] = $payload['max_tokens'];
                 unset($payload['max_tokens']);
+            } elseif ($rule === 'reasoning_none') {
+                $payload['reasoning_effort'] = 'none';
             } elseif (str_starts_with($rule, 'drop:')) {
                 unset($payload[substr($rule, 5)]);
             }
