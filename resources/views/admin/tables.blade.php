@@ -2106,7 +2106,11 @@
                             <small class="text-muted" id="caseStudyPdfPathHelp">Saved to public/case_docs.</small>
                         </div>
                         <div class="col-12" id="caseStudyOnePagerContentGroup">
-                            <label for="caseStudyOnePagerContent" class="form-label">One-Pager Web Content</label>
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                                <label for="caseStudyOnePagerContent" class="form-label mb-0" id="caseStudyOnePagerLabel">One-Pager Web Content</label>
+                                <button type="button" class="btn btn-sm btn-outline-primary" id="onePagerFillFromPdfBtn" disabled><i class="fas fa-file-import me-1"></i>Fill from PDF</button>
+                            </div>
+                            <div class="alert alert-info py-2 px-3 small mb-2" id="onePagerAutoStatus" role="status" aria-live="polite">Choose the one-pager PDF (or the full PDF) above and this section fills itself in the public page format. Review it, then save.</div>
                             <textarea class="form-control" id="caseStudyOnePagerContent" name="one_pager_content" rows="14"></textarea>
                             <small class="text-muted d-block">Paste the public one-pager content using these labels to render the full document design (headline, two-column challenge/solution, before/after table, CTA). The uploaded one-pager PDF stays available as the original source.</small>
                             <small class="text-muted d-block mt-1" style="white-space:pre-line;font-family:monospace;">EYEBROW: Agriculture / Cannabis
@@ -2614,6 +2618,7 @@ One or two sentences inviting a conversation.</small>
 <!-- DataTables (jQuery is already loaded from layout) -->
 <script src="https://cdn.datatables.net/1.13.7/js/jquery.dataTables.min.js" integrity="sha384-cjmdOgDzOE22dUheI5E6Gzd3upfmReW8N1y/4jwKQE50KYcvFKZJA9JxWgQOzqwQ" crossorigin="anonymous"></script>
 <script src="https://cdn.datatables.net/1.13.7/js/dataTables.bootstrap5.min.js" integrity="sha384-PgPBH0hy6DTJwu7pTf6bkRqPlf/+pjUBExpr/eIfzszlGYFlF9Wi9VTAJODPhgCO" crossorigin="anonymous"></script>
+<script src="{{ asset('js/admin-pdf-onepager.js') }}?v={{ @filemtime(public_path('js/admin-pdf-onepager.js')) }}"></script>
 <!-- CKEditor -->
 <script src="{{ asset('ckeditor/ckeditor.js') }}"></script>
 <script>
@@ -4173,7 +4178,8 @@ $(document).ready(function() {
 
         $('#caseStudyCategoryGroup').toggleClass('d-none', isWhitePaper);
         $('#caseStudyOutcomeTagGroup').toggleClass('d-none', isWhitePaper);
-        $('#caseStudyOnePagerContentGroup').toggleClass('d-none', isWhitePaper);
+        $('#caseStudyOnePagerContentGroup').removeClass('d-none');
+        $('#caseStudyOnePagerLabel').text(isWhitePaper ? 'Free Preview Web Content' : 'One-Pager Web Content');
         $('#caseStudyExistingImageGroup').toggleClass('d-none', !isWhitePaper);
         $('#caseStudyCategory').prop('required', !isWhitePaper);
         $('#caseStudyTitleLabel').text(isWhitePaper ? 'White Paper Title *' : 'Case Study Title *');
@@ -4224,6 +4230,116 @@ $(document).ready(function() {
         }
         updateCaseStudyDraftPreview();
     };
+
+    // === PDF → ONE-PAGER AUTO-FILL ===
+    // Picking a PDF converts it (in the browser, via pdf.js) into the labelled one-pager
+    // format the public detail page renders. Empty fields are filled automatically;
+    // anything already typed is only replaced via "Fill from PDF" with confirmation.
+    const onePagerAuto = { lastHtml: '', file: null, kind: 'case_study', running: false };
+
+    function onePagerStatus(type, html) {
+        const classes = { info: 'alert-info', ok: 'alert-success', warn: 'alert-warning', error: 'alert-danger' };
+        $('#onePagerAutoStatus').removeClass('alert-info alert-success alert-warning alert-danger').addClass(classes[type] || 'alert-info').html(html);
+    }
+
+    function editorText(editor, textareaId) {
+        const html = editor ? editor.getData() : $('#' + textareaId).val();
+        return $('<div>').html(html || '').text().trim();
+    }
+
+    function ensureCaseStudyEditors() {
+        if (!caseStudyEditor) {
+            caseStudyEditor = CKEDITOR.replace('caseStudyBody');
+            caseStudyEditor.on('change', updateCaseStudyDraftPreview);
+        }
+        if (!caseStudyOnePagerEditor) {
+            caseStudyOnePagerEditor = CKEDITOR.replace('caseStudyOnePagerContent');
+            caseStudyOnePagerEditor.on('change', updateCaseStudyDraftPreview);
+        }
+    }
+
+    function pickOnePagerSource() {
+        const isWhitePaper = getSelectedResourceType() === 'white_paper';
+        const onePagerPdf = !isWhitePaper ? $('#caseStudyImage')[0].files[0] : null;
+        const fullPdf = $('#caseStudyPdf')[0].files[0];
+        // Case studies: the one-pager PDF is the public preview; fall back to the full PDF.
+        const file = onePagerPdf || fullPdf || null;
+        return { file: file, kind: isWhitePaper ? 'white_paper' : 'case_study', isOnePager: !!onePagerPdf };
+    }
+
+    async function runOnePagerExtraction(force) {
+        const source = pickOnePagerSource();
+        $('#onePagerFillFromPdfBtn').prop('disabled', !source.file);
+        if (!source.file || onePagerAuto.running) {
+            return;
+        }
+        if (!window.ArmelyPdfOnePager) {
+            onePagerStatus('error', 'PDF reader script did not load. Refresh the page and try again.');
+            return;
+        }
+
+        ensureCaseStudyEditors();
+        const currentHtml = caseStudyOnePagerEditor.getData();
+        const hasManualContent = editorText(caseStudyOnePagerEditor, 'caseStudyOnePagerContent') !== ''
+            && currentHtml !== onePagerAuto.lastHtml;
+        if (hasManualContent && !force) {
+            onePagerStatus('info', 'This section already has content, so it was left as is. Click <strong>Fill from PDF</strong> to replace it with the PDF version.');
+            return;
+        }
+        if (hasManualContent && force && !confirm('Replace the current web content with the version generated from the PDF?')) {
+            return;
+        }
+
+        onePagerAuto.running = true;
+        onePagerStatus('info', '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Reading <strong>' + escapeHtml(source.file.name) + '</strong>…');
+        try {
+            const category = source.kind === 'case_study' ? ($('#caseStudyCategory').val() || '') : '';
+            const result = await window.ArmelyPdfOnePager.extract(source.file, {
+                kind: source.kind,
+                category: category,
+                fallbackTitle: $('#caseStudyTitle').val() || ''
+            });
+
+            caseStudyOnePagerEditor.setData(result.html);
+            onePagerAuto.lastHtml = caseStudyOnePagerEditor.getData();
+
+            const filled = ['web content'];
+            if (!$('#caseStudyTitle').val().trim() && result.headline) {
+                $('#caseStudyTitle').val(result.headline).trigger('input');
+                filled.push('title');
+            }
+            const introMatch = result.labelled.match(/^INTRO:\s*(.+)$/m);
+            if (introMatch && editorText(caseStudyEditor, 'caseStudyBody') === '') {
+                caseStudyEditor.setData('<p>' + escapeHtml(introMatch[1]) + '</p>');
+                filled.push('summary');
+            }
+
+            const sourceLabel = source.kind === 'case_study' && !source.isOnePager ? ' (from the full PDF — add the one-pager PDF for a tighter preview)' : '';
+            const warn = (result.warnings || []).length
+                ? '<div class="mt-1">Check: ' + result.warnings.map(escapeHtml).join(' ') + '</div>' : '';
+            onePagerStatus(warn ? 'warn' : 'ok', '<i class="fas fa-check-circle me-1"></i>Filled ' + filled.join(', ') + ' from <strong>' + escapeHtml(source.file.name) + '</strong>' + sourceLabel + '. Review below, then save.' + warn);
+            updateCaseStudyDraftPreview();
+        } catch (error) {
+            console.error(error);
+            onePagerStatus('error', 'Could not read this PDF automatically (' + escapeHtml(error.message || 'unknown error') + '). You can still paste the content manually.');
+        } finally {
+            onePagerAuto.running = false;
+        }
+    }
+
+    $(document).on('change', '#caseStudyImage, #caseStudyPdf', function() {
+        // For white papers the first file input is the cover image, not a PDF.
+        if (this.id === 'caseStudyImage' && getSelectedResourceType() === 'white_paper') {
+            return;
+        }
+        runOnePagerExtraction(false);
+    });
+    $('#onePagerFillFromPdfBtn').on('click', function() { runOnePagerExtraction(true); });
+    $('#caseStudyModal').on('hidden.bs.modal', function() {
+        onePagerAuto.lastHtml = '';
+        $('#onePagerFillFromPdfBtn').prop('disabled', true);
+        onePagerStatus('info', 'Choose the one-pager PDF (or the full PDF) above and this section fills itself in the public page format. Review it, then save.');
+    });
 
     $('input[name="resource_type"]').on('change', applyCaseStudyResourceTypeUI);
     $(document).on('input change', '#caseStudyTitle, #caseStudyCategory, #caseStudyTechnology, #caseStudyOutcomeTag, #caseStudyPdfUrl, #caseStudyExistingPreview, #caseStudyImage', updateCaseStudyDraftPreview);
@@ -4327,8 +4443,8 @@ $(document).ready(function() {
             formData.append('category', $('#caseStudyCategory').val());
             formData.append('technology', $('#caseStudyTechnology').val());
             formData.append('outcome_tag', $('#caseStudyOutcomeTag').val());
-            formData.append('one_pager_content', caseStudyOnePagerEditor ? caseStudyOnePagerEditor.getData() : $('#caseStudyOnePagerContent').val());
         }
+        formData.append('one_pager_content', caseStudyOnePagerEditor ? caseStudyOnePagerEditor.getData() : $('#caseStudyOnePagerContent').val());
 
         const imageFile = $('#caseStudyImage')[0].files[0];
         if (imageFile) {

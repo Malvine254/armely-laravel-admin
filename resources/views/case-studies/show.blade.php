@@ -642,6 +642,9 @@
 	text-align: left;
 }
 .case-doc-table th:last-child { background: #2f7d57; }
+.case-doc-table.is-neutral th { background: #1e3a6d; }
+.case-doc-table.is-neutral th:first-child { width: 28%; }
+.case-doc-table.is-neutral td:first-child { width: 28%; font-weight: 700; color: #1e3a6d; }
 .case-doc-table td {
 	padding: 11px 14px;
 	vertical-align: top;
@@ -1940,7 +1943,7 @@ textarea.lead-field {
 										<section class="case-doc-comparison">
 											<h4>{{ $caseOnePagerDocument['table_heading'] ?? 'At a glance' }}</h4>
 											<div class="case-doc-table-wrap">
-												<table class="case-doc-table">
+												<table class="case-doc-table{{ !empty($caseOnePagerDocument['table_neutral']) ? ' is-neutral' : '' }}">
 													<thead><tr><th>{{ $caseOnePagerDocument['before_heading'] ?? 'Before' }}</th><th>{{ $caseOnePagerDocument['after_heading'] ?? 'After' }}</th></tr></thead>
 													<tbody>
 														@foreach($caseOnePagerDocument['comparisons'] as $comparison)
@@ -2036,7 +2039,11 @@ textarea.lead-field {
 			<div class="case-section-head">
 				<span class="case-eyebrow-badge is-locked"><i class="fa fa-lock"></i> Full {{ $detailKindLabel }}</span>
 				<h2>Unlock the complete {{ strtolower($detailKindLabel) }}</h2>
+				@if($isWhitePaperPage)
+				<p>The preview above is yours free. Request the full white paper for every section, the detailed guidance, and the supporting tables.</p>
+				@else
 				<p>The one-pager above is yours free. Request the full {{ strtolower($detailKindLabel) }} for the complete challenge, solution approach, and quantified results.</p>
+				@endif
 			</div>
 			<div class="case-locked-shell">
 				<div class="case-locked-card">
@@ -2070,8 +2077,8 @@ textarea.lead-field {
 							<h3>Get the full {{ strtolower($detailKindLabel) }}</h3>
 							<p>{{ $detailModalCopy }}</p>
 							<ul class="case-locked-points">
-								<li><i class="fa fa-check"></i> Full challenge, approach, and architecture</li>
-								<li><i class="fa fa-check"></i> Quantified business outcomes and results</li>
+								<li><i class="fa fa-check"></i> {{ $isWhitePaperPage ? 'Every section, in full detail' : 'Full challenge, approach, and architecture' }}</li>
+								<li><i class="fa fa-check"></i> {{ $isWhitePaperPage ? 'Decision frameworks, checklists, and tables' : 'Quantified business outcomes and results' }}</li>
 								<li><i class="fa fa-check"></i> Secure PDF link emailed instantly</li>
 							</ul>
 							<button type="button" class="case-locked-cta" data-open-case-modal>

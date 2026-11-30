@@ -997,9 +997,18 @@ class CaseStudiesController extends Controller
         // Before/after comparison rows.
         $beforeHeading = 'Before';
         $afterHeading = 'After';
+        $tableNeutral = false;
         $comparisons = [];
         foreach ($rest('table') as $line) {
             if (!str_contains($line, '|')) {
+                continue;
+            }
+            // "# Left | Right" sets custom column headings (e.g. white-paper section lists),
+            // rendered without the red/green before-after colouring.
+            if (preg_match('/^\s*#\s*(.+?)\s*\|\s*(.+?)\s*$/', $line, $hm)) {
+                $beforeHeading = $hm[1];
+                $afterHeading = $hm[2];
+                $tableNeutral = true;
                 continue;
             }
             [$before, $after] = array_pad(array_map('trim', explode('|', $line, 2)), 2, '');
@@ -1026,6 +1035,7 @@ class CaseStudiesController extends Controller
             'solution' => $solution,
             'before_heading' => $beforeHeading,
             'after_heading' => $afterHeading,
+            'table_neutral' => $tableNeutral,
             'table_heading' => $firstLine('table') ?: 'At a glance',
             'comparisons' => $comparisons,
             'cta_heading' => $firstLine('cta'),
@@ -1388,7 +1398,7 @@ class CaseStudiesController extends Controller
     private function whitePaperSelectColumns(): array
     {
         $columns = ['id'];
-        foreach (['title', 'body', 'images', 'pdf', 'slug', 'meta_description', 'topic', 'category', 'industry'] as $column) {
+        foreach (['title', 'body', 'images', 'pdf', 'slug', 'meta_description', 'topic', 'category', 'industry', 'one_pager_content'] as $column) {
             if ($this->safeHasColumn('white_paper', $column)) {
                 $columns[] = $column;
             }

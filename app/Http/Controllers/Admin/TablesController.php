@@ -411,6 +411,11 @@ class TablesController extends Controller
                 $whitePaperQuery->selectRaw(($pdfColumn ? $pdfColumn : 'NULL') . ' as pdf_url');
             }
             $whitePaperQuery->selectRaw('NULL as category');
+            if ($this->columnExists('white_paper', 'one_pager_content')) {
+                $whitePaperQuery->addSelect('one_pager_content');
+            } else {
+                $whitePaperQuery->selectRaw('NULL as one_pager_content');
+            }
 
             if ($this->columnExists('white_paper', 'created_at')) {
                 $whitePaperQuery->addSelect('created_at');
@@ -1412,6 +1417,7 @@ class TablesController extends Controller
             'id' => ['nullable', 'integer'],
             'title' => ['required', 'string', 'max:255'],
             'body' => ['nullable', 'string'],
+            'one_pager_content' => ['nullable', 'string'],
             'white_paper_image' => ['nullable', 'image', 'max:5120'],
             'existing_image' => ['nullable', 'string', 'max:2048'],
             'pdf' => ['nullable', 'mimes:pdf', 'max:20480'],
@@ -1427,6 +1433,10 @@ class TablesController extends Controller
             $titleColumn => $validated['title'],
             $bodyColumn => $validated['body'] ?? '',
         ];
+
+        if ($this->columnExists('white_paper', 'one_pager_content') && $request->has('one_pager_content')) {
+            $data['one_pager_content'] = $this->sanitizeOnePagerContent((string) ($validated['one_pager_content'] ?? ''));
+        }
 
         if ($request->hasFile('white_paper_image') && $imageColumn) {
             $image = $request->file('white_paper_image');
