@@ -975,22 +975,8 @@
             linear-gradient(180deg, #f7f9fd 0%, #ffffff 100%);
         padding: 76px 0;
     }
-    .hc-head {
-        display: grid;
-        grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-        gap: 32px;
-        align-items: end;
-        margin-bottom: 34px;
-    }
-    .hc-head .armely-home-eyebrow { margin-bottom: 10px; }
-    .hc-head h2 {
-        margin: 0;
-        color: #13223f;
-        font-size: clamp(1.6rem, 2.4vw, 2.35rem);
-        line-height: 1.12;
-        font-weight: 700;
-        letter-spacing: -0.035em;
-    }
+    .hc-head { margin-bottom: 34px; }
+    .hc-head h2 { letter-spacing: -0.035em; }
     .hc-count {
         background: linear-gradient(135deg, #2f5597 0%, #4f86dd 100%);
         -webkit-background-clip: text;
@@ -998,8 +984,7 @@
         color: transparent;
         font-weight: 800;
     }
-    .hc-head-sub { display: block; color: #6b7a93; font-weight: 600; }
-    .hc-head-side p { margin: 0 0 14px; color: #5b6472; font-size: 0.95rem; line-height: 1.7; }
+    .hc-footer { display: flex; justify-content: center; margin-top: 30px; }
     .hc-all {
         display: inline-flex;
         align-items: center;
@@ -1013,6 +998,7 @@
         text-decoration: none;
         transition: background .2s ease, transform .2s ease;
     }
+    .hc-all, .hc-all span, .hc-all:visited { color: #fff !important; }
     .hc-all:hover { background: #2f5597; color: #fff; text-decoration: none; transform: translateY(-1px); }
     .hc-all svg, .hc-link-arrow svg {
         width: 14px; height: 14px; stroke: currentColor; fill: none;
@@ -1097,9 +1083,6 @@
     .hc-link:focus-visible { outline: none; }
     .hc-link:focus-visible::after { outline: 3px solid #9db7e3; outline-offset: 2px; }
 
-    @media (max-width: 991px) {
-        .hc-head { grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
-    }
     @media (prefers-reduced-motion: reduce) {
         .hc-card, .hc-icon, .hc-link-arrow, .hc-all { transition: none; }
     }
@@ -1292,21 +1275,10 @@
 
 <section id="case-studies" class="armely-home-cases">
     <div class="armely-home-shell">
-        <div class="hc-head">
-            <div class="hc-head-main">
-                <div class="armely-home-eyebrow">Case Studies</div>
-                <h2>
-                    <span class="hc-count">{{ $caseStudyCount }}</span> published outcomes.
-                    <span class="hc-head-sub">Real clients. Documented results.</span>
-                </h2>
-            </div>
-            <div class="hc-head-side">
-                <p>Armely publishes full case studies for major engagements with named clients, clear problem statements, and documented results.</p>
-                <a href="{{ route('case-studies.index') }}" class="hc-all">
-                    <span>View all {{ $caseStudyCount }}</span>
-                    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
-                </a>
-            </div>
+        <div class="armely-home-section-head hc-head">
+            <div class="armely-home-eyebrow">Case Studies</div>
+            <h2><span class="hc-count">{{ $caseStudyCount }}</span> published outcomes. Real clients. Documented results.</h2>
+            <p>Armely publishes full case studies for major engagements with named clients, clear problem statements, and documented results.</p>
         </div>
 
         @php
@@ -1359,6 +1331,13 @@
                     <p class="text-center text-muted mb-0">Case studies will appear here once they are published.</p>
                 </div>
             @endforelse
+        </div>
+
+        <div class="hc-footer">
+            <a href="{{ route('case-studies.index') }}" class="hc-all">
+                <span>View all {{ $caseStudyCount }} case studies</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+            </a>
         </div>
     </div>
 </section>
