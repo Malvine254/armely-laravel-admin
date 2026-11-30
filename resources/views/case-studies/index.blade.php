@@ -640,7 +640,7 @@
 					<div class="case-filter-list">
 						<a class="case-filter-chip {{ $selectedTopic === '' ? 'active' : '' }}" data-filter-scope="case" data-filter-group="topic" data-filter-value="" href="{{ route('case-studies.index', array_filter(['industry' => $selectedIndustry, 'white_topic' => $selectedWhiteTopic])) }}">All technologies</a>
 						@foreach(($caseTopicFilters ?? $topicFilters) as $key => $label)
-							<a class="case-filter-chip {{ $selectedTopic === $key ? 'active' : '' }}" data-filter-scope="case" data-filter-group="topic" data-filter-value="{{ $key }}" href="{{ route('case-studies.index', array_filter(['industry' => $selectedIndustry, 'case_topic' => $key, 'white_topic' => $selectedWhiteTopic])) }}">{{ $label }}@if(isset($filterCounts['case_topics'][$key]))<span class="csx-chip-count">{{ $filterCounts['case_topics'][$key] }}</span>@endif</a>
+							<a class="case-filter-chip {{ $selectedTopic === $key ? 'active' : '' }}" data-filter-scope="case" data-filter-group="topic" data-filter-value="{{ $key }}" href="{{ route('case-studies.index', array_filter(['industry' => $selectedIndustry, 'case_topic' => $key, 'white_topic' => $selectedWhiteTopic])) }}"><span class="csx-chip-label" title="{{ $label }}">{{ $label }}</span>@if(isset($filterCounts['case_topics'][$key]))<span class="csx-chip-count">{{ $filterCounts['case_topics'][$key] }}</span>@endif</a>
 						@endforeach
 					</div>
 				</div>
@@ -649,7 +649,7 @@
 					<div class="case-filter-list">
 						<a class="case-filter-chip {{ $selectedIndustry === '' ? 'active' : '' }}" data-filter-scope="case" data-filter-group="industry" data-filter-value="" href="{{ route('case-studies.index', array_filter(['case_topic' => $selectedTopic, 'white_topic' => $selectedWhiteTopic])) }}">All categories</a>
 						@foreach(($caseIndustryFilters ?? $industryFilters) as $key => $label)
-							<a class="case-filter-chip {{ $selectedIndustry === $key ? 'active' : '' }}" data-filter-scope="case" data-filter-group="industry" data-filter-value="{{ $key }}" href="{{ route('case-studies.index', array_filter(['industry' => $key, 'case_topic' => $selectedTopic, 'white_topic' => $selectedWhiteTopic])) }}">{{ $label }}@if(isset($filterCounts['case_industries'][$key]))<span class="csx-chip-count">{{ $filterCounts['case_industries'][$key] }}</span>@endif</a>
+							<a class="case-filter-chip {{ $selectedIndustry === $key ? 'active' : '' }}" data-filter-scope="case" data-filter-group="industry" data-filter-value="{{ $key }}" href="{{ route('case-studies.index', array_filter(['industry' => $key, 'case_topic' => $selectedTopic, 'white_topic' => $selectedWhiteTopic])) }}"><span class="csx-chip-label" title="{{ $label }}">{{ $label }}</span>@if(isset($filterCounts['case_industries'][$key]))<span class="csx-chip-count">{{ $filterCounts['case_industries'][$key] }}</span>@endif</a>
 						@endforeach
 					</div>
 				</div>
@@ -687,17 +687,17 @@
 					<div class="cs-card-body">
 						<div class="cs-card-tags">
 							@if($caseStudyCategoryLabel !== '')
-								<span class="cs-tag cs-tag-ind">{{ $caseStudyCategoryLabel }}</span>
+								<span class="cs-tag cs-tag-ind" title="{{ $caseStudyCategoryLabel }}">{{ $caseStudyCategoryLabel }}</span>
 							@endif
 							@if($caseStudyTagLabel !== '')
-								<span class="cs-tag cs-tag-tech">{{ $caseStudyTagLabel }}</span>
+								<span class="cs-tag cs-tag-tech" title="{{ $caseStudyTagLabel }}">{{ $caseStudyTagLabel }}</span>
 							@endif
 						</div>
-						<h5 class="cs-card-title">{{ $caseStudyDisplayTitle }}</h5>
+						<h5 class="cs-card-title" title="{{ $caseStudyDisplayTitle }}">{{ $caseStudyDisplayTitle }}</h5>
 						<p class="cs-card-problem">{{ $caseStudy->preview ?? '' }}</p>
 						@if($caseStudyOutcomeLabel !== '')
 							<div class="cs-outcomes">
-								<span class="cs-outcome">{{ $caseStudyOutcomeLabel }}</span>
+								<span class="cs-outcome" title="{{ $caseStudyOutcomeLabel }}">{{ $caseStudyOutcomeLabel }}</span>
 							</div>
 						@endif
 					</div>
@@ -830,7 +830,7 @@
 					</li>
 					@foreach(($whiteTopicFilters ?? $topicFilters) as $key => $label)
 						<li class="{{ $selectedWhiteTopic === $key ? 'active' : '' }}">
-							<a class="case-filter-chip js-filter-chip {{ $selectedWhiteTopic === $key ? 'active' : '' }}" data-filter-scope="white" data-filter-group="topic" data-filter-value="{{ $key }}" href="{{ route('case-studies.index', array_filter(['industry' => $selectedIndustry, 'case_topic' => $selectedTopic, 'white_topic' => $key])) }}#white-papers">{{ $label }}@if(isset($filterCounts['white_topics'][$key]))<span class="csx-chip-count">{{ $filterCounts['white_topics'][$key] }}</span>@endif</a>
+							<a class="case-filter-chip js-filter-chip {{ $selectedWhiteTopic === $key ? 'active' : '' }}" data-filter-scope="white" data-filter-group="topic" data-filter-value="{{ $key }}" href="{{ route('case-studies.index', array_filter(['industry' => $selectedIndustry, 'case_topic' => $selectedTopic, 'white_topic' => $key])) }}#white-papers"><span class="csx-chip-label" title="{{ $label }}">{{ $label }}</span>@if(isset($filterCounts['white_topics'][$key]))<span class="csx-chip-count">{{ $filterCounts['white_topics'][$key] }}</span>@endif</a>
 						</li>
 					@endforeach
 				</ul>
@@ -857,7 +857,7 @@
 							<div class="cs-card-tags">
 								<span class="cs-tag cs-tag-ind">White Paper</span>
 							</div>
-							<h5 class="card-title cs-card-title">{{ $whitePaperFullTitle }}</h5>
+							<h5 class="card-title cs-card-title" title="{{ $whitePaperFullTitle }}">{{ $whitePaperFullTitle }}</h5>
 							<p class="card-description cs-card-problem">{{ $paper->preview ?? '' }}</p>
 							<div class="cs-card-footer">
 								<div class="cs-card-ctas">
@@ -937,6 +937,50 @@
 		});
 		label();
 		list.parentNode.insertBefore(toggle, list.nextSibling);
+	});
+})();
+
+(function () {
+	// Card grids: show the first 6 (two rows of 3), reveal the rest on demand.
+	var VISIBLE = 6;
+	[
+		{ selector: '.js-case-card', noun: 'case studies', after: '#caseFilterEmptyState' },
+		{ selector: '.js-white-paper-card', noun: 'white papers', after: '#whitePaperFilterEmptyState' }
+	].forEach(function (grid) {
+		var cards = Array.prototype.slice.call(document.querySelectorAll(grid.selector));
+		if (cards.length <= VISIBLE) {
+			return;
+		}
+		var extra = cards.slice(VISIBLE);
+		extra.forEach(function (card) { card.classList.add('csx-card-extra', 'is-hidden'); });
+
+		var wrap = document.createElement('div');
+		wrap.className = 'csx-show-more-wrap';
+		var btn = document.createElement('button');
+		btn.type = 'button';
+		btn.className = 'csx-show-more';
+		btn.setAttribute('aria-expanded', 'false');
+		var label = function (open) {
+			btn.innerHTML = open
+				? 'Show fewer ' + grid.noun + ' <i class="fa fa-chevron-up" aria-hidden="true"></i>'
+				: 'Show ' + extra.length + ' more ' + grid.noun + ' <i class="fa fa-chevron-down" aria-hidden="true"></i>';
+			btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+		};
+		label(false);
+		btn.addEventListener('click', function () {
+			var open = btn.getAttribute('aria-expanded') !== 'true';
+			extra.forEach(function (card) { card.classList.toggle('is-hidden', !open); });
+			label(open);
+			if (!open) {
+				cards[0].closest('section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+			}
+			// Re-run the row height equaliser for the newly visible cards.
+			window.dispatchEvent(new Event('resize'));
+		});
+		wrap.appendChild(btn);
+
+		var row = cards[0].parentNode;
+		row.parentNode.insertBefore(wrap, row.nextSibling);
 	});
 })();
 </script>

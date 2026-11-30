@@ -409,3 +409,98 @@ html body .white-papers-section > .container {
     padding-left: 20px !important;
     padding-right: 20px !important;
 }
+
+/* ───────────── Uniform cards ─────────────
+ * Every card reserves the same space for each part, so titles, previews,
+ * outcomes and buttons line up across a row whatever the text length.
+ */
+html body .case-studies-section .cs-card-tags,
+html body .white-papers-section .cs-card-tags {
+    flex-wrap: nowrap !important;
+    overflow: hidden;
+    min-height: 22px;
+}
+html body .case-studies-section .cs-tag,
+html body .white-papers-section .cs-tag {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap !important;
+    display: inline-block !important;
+    line-height: 22px !important;
+}
+html body .case-studies-section .cs-tag-ind { flex-shrink: 2; }
+
+html body .case-studies-section .cs-card-title,
+html body .white-papers-section .cs-card-title {
+    display: -webkit-box !important;
+    -webkit-box-orient: vertical !important;
+    -webkit-line-clamp: 3 !important;
+    overflow: hidden !important;
+    min-height: calc(1.38em * 3) !important;
+    max-height: calc(1.38em * 3) !important;
+}
+
+html body .case-studies-section .cs-outcomes { min-height: 28px; flex-wrap: nowrap !important; }
+html body .case-studies-section .cs-outcome {
+    display: block !important;
+    max-width: 100% !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+}
+html body .case-studies-section .cs-card-body,
+html body .white-papers-section .cs-card-body { gap: 12px !important; }
+
+/* The JS equaliser sets row heights; keep the button pinned to the bottom. */
+html body .case-studies-section .case-study-card.cs-card,
+html body .white-papers-section .white-paper-card.cs-card { justify-content: space-between; }
+
+/* Filter options: one line each, full name on hover */
+html body .case-filter-column .case-filter-chip .csx-chip-label,
+html body .resource-topic-list .csx-chip-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+html body .case-filter-column .case-filter-chip,
+html body .resource-topic-list li a.case-filter-chip { white-space: nowrap !important; }
+html body .csx-chip-count { flex: 0 0 auto; }
+
+/* Show first 6 cards, then "Show more" */
+html body .csx-card-extra.is-hidden { display: none !important; }
+html body .csx-show-more-wrap { display: flex; justify-content: center; margin: 8px 0 4px; }
+html body .csx-show-more {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 46px;
+    padding: 0 24px;
+    border: 1px solid #c5d5ee;
+    border-radius: 999px;
+    background: #fff;
+    color: var(--csx-blue);
+    font-size: 0.92rem;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 6px 16px rgba(18, 41, 79, 0.06);
+    transition: background .2s ease, color .2s ease, border-color .2s ease;
+}
+html body .csx-show-more:hover { background: var(--csx-blue); border-color: var(--csx-blue); color: #fff; }
+html body .csx-show-more i { font-size: 0.8em; }
+
+/* Tags: wrap so names show in full, but every card reserves two tag rows so
+   titles still start at the same height. */
+html body .case-studies-section .cs-card-tags,
+html body .white-papers-section .cs-card-tags {
+    flex-wrap: wrap !important;
+    align-content: flex-start;
+    min-height: 50px;
+}
+html body .white-papers-section .cs-card-tags { min-height: 22px; }
+html body .case-studies-section .cs-tag,
+html body .white-papers-section .cs-tag { flex: 0 0 auto; }
