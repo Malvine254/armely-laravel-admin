@@ -2066,3 +2066,11 @@
 }
 
 .blog-modern-page .blog-toc ol.is-numbered { list-style: none; padding-left: 0; }
+
+/* Code fonts must not merge ">=" into "≥" etc.; show exactly what gets copied. */
+.blog-modern-page .blog-text-content.blog-system-content-forced .blog-code pre,
+.blog-modern-page .blog-text-content.blog-system-content-forced .blog-code pre *,
+.blog-modern-page .blog-text-content.blog-system-content-forced code {
+    font-variant-ligatures: none !important;
+    font-feature-settings: "liga" 0, "calt" 0 !important;
+}

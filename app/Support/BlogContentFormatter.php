@@ -69,6 +69,8 @@ class BlogContentFormatter
         self::removeEmptyParagraphs($xpath, $root);
         $toc = self::headings($doc, $xpath, $root);
         self::figures($doc, $xpath, $root);
+        self::detectCode($doc, $xpath, $root);
+        self::markdownEmphasis($doc, $xpath, $root);
         self::codeBlocks($doc, $xpath, $root);
         self::quotes($doc, $xpath, $root);
         self::callouts($doc, $xpath, $root);
@@ -276,6 +278,189 @@ class BlogContentFormatter
                 }
             }
         }
+    }
+
+    /**
+     * Authors often paste code into a one-cell table or a plain paragraph with
+     * line breaks instead of a code block. Turn those into real <pre><code>
+     * blocks (which then get the language bar + Copy button).
+     */
+    private static function detectCode(DOMDocument $doc, DOMXPath $xpath, DOMElement $root): void
+    {
+        // 1) One-row, one-cell tables whose content reads as code.
+        foreach (iterator_to_array($xpath->query('.//table', $root)) as $table) {
+            if (!$table instanceof DOMElement || $xpath->query('ancestor::pre', $table)->length) {
+                continue;
+            }
+            $cells = $xpath->query('.//td|.//th', $table);
+            if ($xpath->query('.//tr', $table)->length !== 1 || $cells->length !== 1) {
+                continue;
+            }
+            $text = self::codeText($cells->item(0));
+            $language = self::codeLanguage($text);
+            if ($language === null) {
+                continue;
+            }
+            $table->parentNode?->replaceChild(self::preElement($doc, $text, $language), $table);
+        }
+
+        // 2) Top-level paragraphs that read as code (consecutive ones merge into one block).
+        $pending = [];
+        $flush = static function () use (&$pending, $doc): void {
+            if (!$pending) {
+                return;
+            }
+            $text = implode("\n", array_map(static fn ($p) => $p['text'], $pending));
+            $first = $pending[0]['node'];
+            $first->parentNode?->replaceChild(self::preElement($doc, $text, $pending[0]['lang']), $first);
+            foreach (array_slice($pending, 1) as $p) {
+                $p['node']->parentNode?->removeChild($p['node']);
+            }
+            $pending = [];
+        };
+        foreach (iterator_to_array($root->childNodes) as $node) {
+            if ($node->nodeType === XML_TEXT_NODE && self::isBlank($node)) {
+                continue;
+            }
+            if ($node instanceof DOMElement && $node->tagName === 'p') {
+                $text = self::codeText($node);
+                $language = self::codeLanguage($text);
+                if ($language !== null) {
+                    $pending[] = ['node' => $node, 'text' => $text, 'lang' => $language];
+                    continue;
+                }
+            }
+            $flush();
+        }
+        $flush();
+    }
+
+    /** Literal markdown pasted into the editor: **bold** and *italic* outside code. */
+    private static function markdownEmphasis(DOMDocument $doc, DOMXPath $xpath, DOMElement $root): void
+    {
+        $pattern = '/\*\*([^*\n]{1,120}?)\*\*|(?<![\w*])\*([^\s*][^*\n]{0,118}?[^\s*]|[^\s*])\*(?![\w*])/u';
+        foreach (iterator_to_array($xpath->query('.//text()[not(ancestor::pre) and not(ancestor::code)]', $root)) as $textNode) {
+            $text = $textNode->nodeValue;
+            if (!str_contains($text, '*') || !preg_match($pattern, $text)) {
+                continue;
+            }
+            $fragment = $doc->createDocumentFragment();
+            $offset = 0;
+            preg_match_all($pattern, $text, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+            foreach ($matches as $m) {
+                [$whole, $pos] = $m[0];
+                if ($pos > $offset) {
+                    $fragment->appendChild($doc->createTextNode(substr($text, $offset, $pos - $offset)));
+                }
+                $isBold = isset($m[1]) && $m[1][1] !== -1 && $m[1][0] !== '';
+                $el = $doc->createElement($isBold ? 'strong' : 'em');
+                $el->appendChild($doc->createTextNode($isBold ? $m[1][0] : $m[2][0]));
+                $fragment->appendChild($el);
+                $offset = $pos + strlen($whole);
+            }
+            if ($offset < strlen($text)) {
+                $fragment->appendChild($doc->createTextNode(substr($text, $offset)));
+            }
+            $textNode->parentNode?->replaceChild($fragment, $textNode);
+        }
+    }
+
+    private static function preElement(DOMDocument $doc, string $text, string $language): DOMElement
+    {
+        $pre = $doc->createElement('pre');
+        $code = $doc->createElement('code');
+        $code->appendChild($doc->createTextNode($text));
+        if ($language !== '') {
+            $code->setAttribute('data-language', $language);
+        }
+        $pre->appendChild($code);
+
+        return $pre;
+    }
+
+    /** Text of a node with <br> and paragraph boundaries as newlines; editor source indentation dropped. */
+    private static function codeText(DOMNode $node): string
+    {
+        $out = '';
+        $walk = static function (DOMNode $n) use (&$walk, &$out): void {
+            foreach ($n->childNodes as $child) {
+                if ($child->nodeType === XML_TEXT_NODE) {
+                    // A newline followed by tabs is the editor's HTML formatting, not code indentation.
+                    $out .= preg_replace('/\r?\n\t*/', '', str_replace("\xC2\xA0", ' ', $child->nodeValue)) ?? '';
+                } elseif ($child instanceof DOMElement) {
+                    if ($child->tagName === 'br') {
+                        $out .= "\n";
+                    } elseif (in_array($child->tagName, ['p', 'div', 'li'], true)) {
+                        if ($out !== '' && !str_ends_with($out, "\n")) {
+                            $out .= "\n";
+                        }
+                        $walk($child);
+                        $out .= "\n";
+                    } else {
+                        $walk($child);
+                    }
+                }
+            }
+        };
+        $walk($node);
+
+        $lines = array_map('rtrim', explode("\n", $out));
+        while ($lines && trim((string) end($lines)) === '') {
+            array_pop($lines);
+        }
+        while ($lines && trim((string) $lines[0]) === '') {
+            array_shift($lines);
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Returns a language label ('sql', 'bash', 'python', 'powershell', 'json', '' for generic code)
+     * when the text reads as code, or null when it reads as prose.
+     */
+    private static function codeLanguage(string $text): ?string
+    {
+        $text = trim($text);
+        if ($text === '' || mb_strlen($text) > 6000) {
+            return null;
+        }
+        $lines = array_values(array_filter(array_map('trim', explode("\n", $text)), static fn ($l) => $l !== ''));
+        $multiline = count($lines) > 1;
+        $first = '';
+        foreach ($lines as $line) {
+            if (!preg_match('/^(--|#|\/\/)/', $line)) {
+                $first = $line;
+                break;
+            }
+        }
+        $hasComment = (bool) preg_match('/^\s*(--|\/\/)\s/m', $text);
+        $codeish = $multiline || str_ends_with($text, ';') || str_contains($text, '(') || $hasComment;
+
+        // SQL: uppercase keyword at the start of a statement (prose like "Select the..." is mixed case).
+        if (preg_match('/^(SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|CREATE|ALTER|DROP|GRANT|REVOKE|USE|SHOW|DESCRIBE|DESC|CALL|EXEC|EXECUTE|DECLARE|BEGIN|TRUNCATE|COPY INTO|PUT|GET|LIST|SET)\b/', $first)
+            && $codeish
+            // Reject sentences: SQL rarely has many lowercase words in a row (comments and strings excluded).
+            && !preg_match('/\b[a-z]+ [a-z]+ [a-z]+ [a-z]+ [a-z]+ [a-z]+\b/', preg_replace(["/'[^']*'/", '/^\s*(--|\/\/|#).*$/m'], '', $text) ?? $text)) {
+            return 'sql';
+        }
+        if (preg_match('/^(\$ |pip3? install|npm |npx |yarn |git |docker |kubectl |az |aws |gcloud |curl |wget |sudo |apt(-get)? |brew |cd |mkdir |export |composer |php artisan |dotnet |snow |snowsql )/', $first)) {
+            return 'bash';
+        }
+        if (preg_match('/^(Get|Set|New|Remove|Install|Connect|Import|Invoke)-[A-Z][A-Za-z]+/', $first)) {
+            return 'powershell';
+        }
+        if (preg_match('/^(import \w|from [\w.]+ import |def \w+\(|class \w+[(:]|print\()/', $first) && $codeish) {
+            return 'python';
+        }
+        if (preg_match('/^[\[{]/', $first) && preg_match('/[\]}]$/', end($lines) ?: '') && str_contains($text, ':') && str_contains($text, '"')) {
+            return 'json';
+        }
+        if ($multiline && preg_match('/^(const |let |var |function |async |export |SELECT\s)/', $first) && preg_match('/[;{}]/', $text)) {
+            return '';
+        }
+
+        return null;
     }
 
     private static function codeBlocks(DOMDocument $doc, DOMXPath $xpath, DOMElement $root): void
