@@ -99,6 +99,7 @@ if (!function_exists('armely_blog_clean_html')) {
 			<div class="col-lg-8 col-12">
 				<div id="blog-main-content">
 					@if($main)
+						@php($articleBody = \App\Support\BlogContentFormatter::format($main->body ?? ''))
 						<div class="modern-blog-card">
 							<!-- Blog Image -->
 							<div class="blog-image-wrapper {{ !$mainImageUrl ? 'no-image' : '' }}" style="{{ $mainImageUrl ? '--blog-feature-image: url(' . e($mainImageUrl) . ');' : '' }}">
@@ -132,6 +133,12 @@ if (!function_exists('armely_blog_clean_html')) {
 										<i class="fa fa-calendar"></i>
 										<span>{{ $main->date }}</span>
 									</div>
+									@if(!empty($articleBody['reading_minutes']))
+									<div class="blog-meta-item">
+										<i class="fa fa-clock"></i>
+										<span>{{ $articleBody['reading_minutes'] }} min read</span>
+									</div>
+									@endif
 									<div class="blog-meta-item">
 										<i class="fa fa-eye"></i>
 										<span id="views-count">{{ $main->clicks ?? 0 }}</span> Views
@@ -151,9 +158,21 @@ if (!function_exists('armely_blog_clean_html')) {
 									</div>
 								</div>
 								
-								<!-- Blog Text -->
-								<div class="blog-text-content" id="blog-content">
-									{!! armely_blog_clean_html($main->body ?? '') !!}
+								@if(!empty($articleBody['toc']))
+									<nav class="blog-toc" aria-label="In this article">
+										<div class="blog-toc-title"><i class="fa fa-list-ul" aria-hidden="true"></i> In this article</div>
+										{{-- Headings that already carry numbers ("1. Embeddings") should not get a second number. --}}
+										<ol class="{{ collect($articleBody['toc'])->every(fn ($t) => preg_match('/^\s*\d+[.):]/', $t['text'])) ? 'is-numbered' : '' }}">
+											@foreach($articleBody['toc'] as $tocItem)
+												<li><a href="#{{ $tocItem['id'] }}">{{ $tocItem['text'] }}</a></li>
+											@endforeach
+										</ol>
+									</nav>
+								@endif
+
+								<!-- Blog Text (formatted on the server by App\Support\BlogContentFormatter) -->
+								<div class="blog-text-content blog-system-content-forced" id="blog-content">
+									{!! $articleBody['html'] !!}
 								</div>
 
 								@php($blogTopicText = strtolower(($main->title ?? '') . ' ' . strip_tags($main->body ?? '')))
@@ -333,6 +352,49 @@ document.addEventListener('DOMContentLoaded', function() {
 		});
 	});
 	
+	// Article components: code copy buttons and click-to-enlarge figures (delegated, so
+	// they also work after an article is swapped in from the sidebar).
+	const lightbox = document.createElement('div');
+	lightbox.className = 'blog-lightbox';
+	lightbox.setAttribute('role', 'dialog');
+	lightbox.setAttribute('aria-label', 'Enlarged image');
+	lightbox.innerHTML = '<button type="button" class="blog-lightbox-close" aria-label="Close">&times;</button><img alt="">';
+	document.body.appendChild(lightbox);
+	const closeLightbox = function() { lightbox.classList.remove('is-open'); };
+	lightbox.addEventListener('click', closeLightbox);
+	document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeLightbox(); });
+
+	document.addEventListener('click', function(e) {
+		const copyBtn = e.target.closest('.blog-code-copy');
+		if (copyBtn) {
+			const pre = copyBtn.closest('.blog-code')?.querySelector('pre');
+			if (!pre) return;
+			const text = pre.innerText;
+			const done = function() {
+				copyBtn.textContent = 'Copied';
+				copyBtn.classList.add('is-copied');
+				setTimeout(function() { copyBtn.textContent = 'Copy'; copyBtn.classList.remove('is-copied'); }, 1800);
+			};
+			if (navigator.clipboard && window.isSecureContext) {
+				navigator.clipboard.writeText(text).then(done).catch(function() {});
+			} else {
+				const ta = document.createElement('textarea');
+				ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+				document.body.appendChild(ta); ta.select();
+				try { document.execCommand('copy'); done(); } catch (err) {}
+				document.body.removeChild(ta);
+			}
+			return;
+		}
+		const figureImg = e.target.closest('.blog-text-content .blog-figure img');
+		if (figureImg && !figureImg.closest('a')) {
+			const big = lightbox.querySelector('img');
+			big.src = figureImg.currentSrc || figureImg.src;
+			big.alt = figureImg.alt || '';
+			lightbox.classList.add('is-open');
+		}
+	});
+
 	// Handle browser back/forward buttons
 	window.addEventListener('popstate', function(e) {
 		location.reload();
@@ -487,7 +549,12 @@ document.addEventListener('DOMContentLoaded', function() {
 				return Array.from(container.querySelectorAll('span._s_word'));
 			}
 
-			let walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null, false);
+			// Skip UI chrome inside the article (code toolbar, contents list) when narrating.
+			let walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+				acceptNode: function(n) {
+					return n.parentElement && n.parentElement.closest('.blog-code-bar, .blog-toc') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+				}
+			}, false);
 			let node;
 			let index = 0;
 			const wordSpans = [];
