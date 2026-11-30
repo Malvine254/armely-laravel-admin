@@ -5,6 +5,7 @@
 
 @push('styles')
 <link rel="stylesheet" href="{{ asset('css/case-studies-modern.css') }}">
+<link rel="stylesheet" href="{{ asset('css/case-studies-refresh.css') }}?v={{ @filemtime(public_path('css/case-studies-refresh.css')) }}">
 <style>
 .case-lead-section {
 	background: #f8f9fa;
@@ -588,10 +589,42 @@
 </div>
 <!-- End Breadcrumbs -->
 
+@php($activeFilterCount = ($selectedIndustry !== '' ? 1 : 0) + ($selectedTopic !== '' ? 1 : 0))
+@php($csStats = array_filter([
+	'Case studies' => (int) ($libraryStats['case_studies'] ?? $caseStudies->count()),
+	'White papers' => (int) ($libraryStats['white_papers'] ?? $whitePapers->count()),
+	'Industries' => (int) ($libraryStats['industries'] ?? 0),
+	'Technologies' => (int) ($libraryStats['technologies'] ?? 0),
+]))
+
+<!-- Intro -->
+<section class="csx-intro">
+	<div class="container">
+		<div class="csx-intro-grid {{ count($csStats) > 0 ? '' : 'csx-intro-grid--single' }}">
+			<div class="csx-intro-copy">
+				<span class="csx-eyebrow">Customer results</span>
+				<h1 class="csx-intro-title">Real outcomes from Microsoft data, AI and automation projects</h1>
+				<p class="csx-intro-text">Explore how organisations across healthcare, energy, government, legal services and more worked with Armely to modernise their data, automate workflows and report with confidence.</p>
+				<div class="csx-intro-links">
+					<a href="#case-studies" class="csx-jump csx-jump-primary">Browse case studies <i class="fa fa-arrow-down"></i></a>
+					<a href="#white-papers" class="csx-jump">White papers</a>
+					<a href="{{ route('contact') }}" class="csx-jump csx-jump-ghost">Talk to an expert <i class="fa fa-arrow-right"></i></a>
+				</div>
+			</div>
+			@if(count($csStats) > 0)
+			<div class="csx-intro-stats" aria-label="Library at a glance">
+				@foreach($csStats as $csLabel => $csValue)
+				<div class="csx-stat"><span class="csx-stat-value">{{ $csValue }}</span><span class="csx-stat-label">{{ $csLabel }}</span></div>
+				@endforeach
+			</div>
+			@endif
+		</div>
+	</div>
+</section>
+
 <!-- Case Studies Section -->
-<section class="case-studies-section">
+<section class="case-studies-section" id="case-studies">
 <div class="container">
-	@php($activeFilterCount = ($selectedIndustry !== '' ? 1 : 0) + ($selectedTopic !== '' ? 1 : 0))
 	<div class="row case-studies-layout justify-content-center">
 		<div class="col-12 col-lg-3 col-xl-3 mb-4 mb-lg-0 case-filter-column">
 			<div class="case-filter-panel">
@@ -623,6 +656,25 @@
 			</div>
 		</div>
 		<div class="col-12 col-lg-9 col-xl-9">
+			<div class="csx-results-head">
+				<div>
+					<h2 class="csx-results-title">Case studies</h2>
+					<p class="csx-results-count">
+						{{ $caseStudies->count() }} {{ $caseStudies->count() === 1 ? 'story' : 'stories' }}
+						@if($activeFilterCount > 0) match your filters @else across every industry and technology @endif
+					</p>
+				</div>
+				@if($activeFilterCount > 0)
+				<div class="csx-active-filters">
+					@if($selectedTopic !== '' && isset($topicFilters[$selectedTopic]))
+						<a class="csx-active-chip" href="{{ route('case-studies.index', array_filter(['industry' => $selectedIndustry, 'white_topic' => $selectedWhiteTopic])) }}" aria-label="Remove {{ $topicFilters[$selectedTopic] }} filter">{{ $topicFilters[$selectedTopic] }} <span aria-hidden="true">&times;</span></a>
+					@endif
+					@if($selectedIndustry !== '' && isset($industryFilters[$selectedIndustry]))
+						<a class="csx-active-chip" href="{{ route('case-studies.index', array_filter(['case_topic' => $selectedTopic, 'white_topic' => $selectedWhiteTopic])) }}" aria-label="Remove {{ $industryFilters[$selectedIndustry] }} filter">{{ $industryFilters[$selectedIndustry] }} <span aria-hidden="true">&times;</span></a>
+					@endif
+				</div>
+				@endif
+			</div>
 			<div class="row">
 		@forelse($caseStudies as $caseStudy)
 			@php($caseStudyTitle = trim((string) ($caseStudy->title ?? '')))
@@ -788,6 +840,12 @@
 			</aside>
 		</div>
 		<div class="col-12 col-lg-9 col-xl-9">
+			<div class="csx-results-head">
+				<div>
+					<h2 class="csx-results-title">White papers</h2>
+					<p class="csx-results-count">{{ $whitePapers->count() }} in-depth {{ $whitePapers->count() === 1 ? 'guide' : 'guides' }} for planning data, AI and Copilot initiatives</p>
+				</div>
+			</div>
 			<div class="row">
 			@forelse($whitePapers as $paper)
 				@php($whitePaperFullTitle = trim((string) ($paper->title ?? 'White Paper')))
@@ -831,7 +889,57 @@
 </div>
 </section>
 
+<!-- Closing CTA -->
+<section class="csx-cta">
+	<div class="container">
+		<div class="csx-cta-inner">
+			<div>
+				<h2 class="csx-cta-title">Facing a similar challenge?</h2>
+				<p class="csx-cta-text">Tell us where you are today and we will share how comparable organisations got to results.</p>
+			</div>
+			<a href="{{ route('contact') }}" class="csx-cta-btn">Talk to an expert <i class="fa fa-arrow-right"></i></a>
+		</div>
+	</div>
+</section>
+
 <script src="https://www.google.com/recaptcha/api.js" async defer></script>
+<script>
+(function () {
+	// Long filter lists: show the first few chips and tuck the rest behind a toggle.
+	var VISIBLE = 7;
+	document.querySelectorAll('.case-filter-column .case-filter-list, .resource-topic-list').forEach(function (list) {
+		var items = Array.prototype.slice.call(list.children);
+		if (items.length <= VISIBLE + 1) {
+			return;
+		}
+		var hidden = items.slice(VISIBLE).filter(function (item) {
+			var isActive = item.classList.contains('active') || !!item.querySelector('.active');
+			return !isActive;
+		});
+		if (!hidden.length) {
+			return;
+		}
+		hidden.forEach(function (item) { item.classList.add('csx-chip-extra'); });
+		list.classList.add('csx-collapsed');
+
+		var toggle = document.createElement('button');
+		toggle.type = 'button';
+		toggle.className = 'csx-more-toggle';
+		toggle.setAttribute('aria-expanded', 'false');
+		var label = function () {
+			var open = !list.classList.contains('csx-collapsed');
+			toggle.textContent = open ? 'Show fewer' : 'Show ' + hidden.length + ' more';
+			toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+		};
+		toggle.addEventListener('click', function () {
+			list.classList.toggle('csx-collapsed');
+			label();
+		});
+		label();
+		list.parentNode.insertBefore(toggle, list.nextSibling);
+	});
+})();
+</script>
 <script>
 (function () {
 	function groupCardsByRow(cards) {

@@ -45,7 +45,27 @@ class CaseStudiesController extends Controller
             return $paper;
         })->values();
 
+        // Intro stats describe the whole library, not the current filter selection.
+        $hasCaseFilter = $request->filled('case_industry') || $request->filled('industry')
+            || $request->filled('case_topic') || $request->filled('topic');
+        $libraryStudies = $hasCaseFilter
+            ? $this->allCaseStudies(Request::create('/case-studies', 'GET'))->map(function ($caseStudy) {
+                $caseStudy->industry_filter = $this->inferIndustryFilter($caseStudy);
+                $caseStudy->technology_filters = $this->inferTechnologyFilters($caseStudy);
+                return $caseStudy;
+            })
+            : $caseStudies;
+        $libraryStats = [
+            'case_studies' => $libraryStudies->count(),
+            'white_papers' => $request->filled('white_topic')
+                ? $this->allWhitePapers(Request::create('/case-studies', 'GET'))->count()
+                : $whitePapers->count(),
+            'industries' => $libraryStudies->pluck('industry_filter')->filter()->unique()->count(),
+            'technologies' => $libraryStudies->flatMap(fn ($c) => (array) ($c->technology_filters ?? []))->filter()->unique()->count(),
+        ];
+
         return view('case-studies.index', [
+            'libraryStats' => $libraryStats,
             'caseStudies' => $caseStudies,
             'whitePapers' => $whitePapers,
             'recaptchaSiteKey' => config('services.recaptcha.site_key', ''),
@@ -1113,7 +1133,7 @@ class CaseStudiesController extends Controller
 
     private function industryFilters(): array
     {
-        return Cache::remember('case_studies_industry_filters_v2', now()->addMinutes(15), function (): array {
+        return Cache::remember('case_studies_industry_filters_v3', now()->addMinutes(15), function (): array {
             if (Schema::hasTable('case_study_categories')) {
                 try {
                     $managed = DB::table('case_study_categories')
@@ -1167,7 +1187,9 @@ class CaseStudiesController extends Controller
 
     private function normalizedIndustryKey(string $value): ?string
     {
-        $slug = Str::slug(Str::lower(trim($value)));
+        // "Agriculture/Cannabis" must slug to "agriculture-cannabis", not "agriculturecannabis",
+        // otherwise a managed category duplicates the built-in one in the filter list.
+        $slug = Str::slug(Str::lower(trim(str_replace(['/', '\\', '|'], ' ', $value))));
         if ($slug === '') {
             return null;
         }
