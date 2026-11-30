@@ -967,6 +967,142 @@
             width: 100%;
         }
     }
+
+    /* Case studies section (modern cards) */
+    .armely-home-cases {
+        background:
+            radial-gradient(900px 320px at 100% 0%, rgba(47, 85, 151, 0.07), transparent 70%),
+            linear-gradient(180deg, #f7f9fd 0%, #ffffff 100%);
+        padding: 76px 0;
+    }
+    .hc-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+        gap: 32px;
+        align-items: end;
+        margin-bottom: 34px;
+    }
+    .hc-head .armely-home-eyebrow { margin-bottom: 10px; }
+    .hc-head h2 {
+        margin: 0;
+        color: #13223f;
+        font-size: clamp(1.6rem, 2.4vw, 2.35rem);
+        line-height: 1.12;
+        font-weight: 700;
+        letter-spacing: -0.035em;
+    }
+    .hc-count {
+        background: linear-gradient(135deg, #2f5597 0%, #4f86dd 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        font-weight: 800;
+    }
+    .hc-head-sub { display: block; color: #6b7a93; font-weight: 600; }
+    .hc-head-side p { margin: 0 0 14px; color: #5b6472; font-size: 0.95rem; line-height: 1.7; }
+    .hc-all {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 18px;
+        border-radius: 999px;
+        background: #13223f;
+        color: #fff;
+        font-size: 0.88rem;
+        font-weight: 700;
+        text-decoration: none;
+        transition: background .2s ease, transform .2s ease;
+    }
+    .hc-all:hover { background: #2f5597; color: #fff; text-decoration: none; transform: translateY(-1px); }
+    .hc-all svg, .hc-link-arrow svg {
+        width: 14px; height: 14px; stroke: currentColor; fill: none;
+        stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round;
+    }
+
+    .hc-grid { gap: 18px; }
+    .hc-card {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 24px;
+        border-radius: 18px;
+        background: #fff;
+        border: 1px solid #e3eaf5;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+        transition: transform .25s ease, box-shadow .25s ease, border-color .25s ease;
+    }
+    .hc-card:hover {
+        transform: translateY(-4px);
+        border-color: #c3d4ef;
+        box-shadow: 0 20px 40px rgba(19, 34, 63, 0.10);
+    }
+    .hc-card-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .hc-icon {
+        flex: 0 0 auto;
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 40px; height: 40px; border-radius: 12px;
+        background: linear-gradient(135deg, #eaf1fd 0%, #dde8fb 100%);
+        color: #2f5597;
+        font-size: 1rem;
+        transition: background .25s ease, color .25s ease;
+    }
+    .hc-card:hover .hc-icon { background: #2f5597; color: #fff; }
+    .hc-tag {
+        min-width: 0;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        color: #5b6b85;
+        font-size: 0.72rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
+    }
+    .hc-title {
+        margin: 4px 0 0;
+        color: #12203d;
+        font-size: 1.08rem; line-height: 1.38; font-weight: 700; letter-spacing: -0.015em;
+        display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+        min-height: calc(1.38em * 3);
+    }
+    .hc-desc {
+        margin: 0;
+        color: #5f6b7f; font-size: 0.92rem; line-height: 1.6;
+        display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+        min-height: calc(1.6em * 3);
+    }
+    .hc-outcome {
+        display: inline-flex; align-items: center; gap: 8px;
+        max-width: 100%;
+        padding: 6px 11px;
+        border-radius: 8px;
+        background: #ecf7f1;
+        color: #1d6b45;
+        font-size: 0.78rem; font-weight: 700;
+        align-self: flex-start;
+    }
+    .hc-outcome span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hc-link {
+        margin-top: auto;
+        padding-top: 14px;
+        border-top: 1px solid #edf1f8;
+        display: flex; align-items: center; justify-content: space-between;
+        color: #2f5597; font-weight: 700; font-size: 0.9rem; text-decoration: none;
+    }
+    .hc-link::after { content: ""; position: absolute; inset: 0; border-radius: 18px; }
+    .hc-link:hover { text-decoration: none; color: #2f5597; }
+    .hc-link-arrow {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 32px; height: 32px; border-radius: 50%;
+        background: #eef3fc; color: #2f5597;
+        transition: background .25s ease, color .25s ease, transform .25s ease;
+    }
+    .hc-card:hover .hc-link-arrow { background: #2f5597; color: #fff; transform: translateX(3px); }
+    .hc-link:focus-visible { outline: none; }
+    .hc-link:focus-visible::after { outline: 3px solid #9db7e3; outline-offset: 2px; }
+
+    @media (max-width: 991px) {
+        .hc-head { grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .hc-card, .hc-icon, .hc-link-arrow, .hc-all { transition: none; }
+    }
 </style>
 @endpush
 
@@ -1156,46 +1292,73 @@
 
 <section id="case-studies" class="armely-home-cases">
     <div class="armely-home-shell">
-        <div class="armely-home-section-head">
-            <div class="armely-home-eyebrow">Case Studies</div>
-            <h2>{{ $caseStudyCount }} published outcomes. Real clients. Documented results.</h2>
-            <p>Armely publishes full case studies for major engagements with named clients, clear problem statements, and documented results.</p>
+        <div class="hc-head">
+            <div class="hc-head-main">
+                <div class="armely-home-eyebrow">Case Studies</div>
+                <h2>
+                    <span class="hc-count">{{ $caseStudyCount }}</span> published outcomes.
+                    <span class="hc-head-sub">Real clients. Documented results.</span>
+                </h2>
+            </div>
+            <div class="hc-head-side">
+                <p>Armely publishes full case studies for major engagements with named clients, clear problem statements, and documented results.</p>
+                <a href="{{ route('case-studies.index') }}" class="hc-all">
+                    <span>View all {{ $caseStudyCount }}</span>
+                    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+                </a>
+            </div>
         </div>
 
-        <div class="cases-grid">
+        @php
+            // Industry to icon, so each card is recognisable at a glance.
+            $hcIcon = static function (string $category): string {
+                $c = \Illuminate\Support\Str::lower($category);
+                return match (true) {
+                    str_contains($c, 'health') => 'fa-heart-pulse',
+                    str_contains($c, 'government') || str_contains($c, 'public') => 'fa-landmark',
+                    str_contains($c, 'energy') || str_contains($c, 'oil') => 'fa-bolt',
+                    str_contains($c, 'legal') || str_contains($c, 'social') => 'fa-scale-balanced',
+                    str_contains($c, 'transport') || str_contains($c, 'logistic') => 'fa-truck-fast',
+                    str_contains($c, 'agri') || str_contains($c, 'cannabis') => 'fa-seedling',
+                    str_contains($c, 'education') || str_contains($c, 'university') => 'fa-graduation-cap',
+                    str_contains($c, 'financ') || str_contains($c, 'bank') => 'fa-building-columns',
+                    str_contains($c, 'manufactur') => 'fa-industry',
+                    default => 'fa-chart-line',
+                };
+            };
+        @endphp
+
+        <div class="cases-grid hc-grid">
             @forelse($caseStudies as $listing)
                 @php
                     $caseStudyTitle = trim((string) ($listing->title ?? ''));
                     $caseStudyTitle = $caseStudyTitle !== '' ? $caseStudyTitle : trim((string) ($listing->category ?? 'Case Study'));
                     $caseStudyTitle = $caseStudyTitle !== '' ? $caseStudyTitle : 'Case Study';
-                    $caseStudyTitle = \Illuminate\Support\Str::limit($caseStudyTitle, 52, '...');
                     $caseStudyTag = trim((string) ($listing->category ?? 'Case Study'));
                     $caseStudyTag = $caseStudyTag !== '' ? $caseStudyTag : 'Case Study';
-                    $caseStudyDesc = \Illuminate\Support\Str::limit((string) ($listing->excerpt ?? ''), 140, '...');
+                    $caseStudyDesc = (string) ($listing->excerpt ?? '');
+                    $caseStudyOutcome = trim((string) ($listing->outcome_tag ?? ''));
                 @endphp
-                <article class="case-card">
-                    <div class="case-body">
-                        <div class="case-tag">{{ $caseStudyTag }}</div>
-                        <h3 class="case-title">{{ $caseStudyTitle }}</h3>
-                        <p class="case-desc">{{ $caseStudyDesc }}</p>
-                        <a href="{{ route('case-studies.show', $listing->slug) }}" class="case-link">
-                            <span>See Case Study</span>
-                            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
-                        </a>
+                <article class="hc-card">
+                    <div class="hc-card-top">
+                        <span class="hc-icon"><i class="fa-solid {{ $hcIcon($caseStudyTag) }}" aria-hidden="true"></i></span>
+                        <span class="hc-tag" title="{{ $caseStudyTag }}">{{ $caseStudyTag }}</span>
                     </div>
+                    <h3 class="hc-title" title="{{ $caseStudyTitle }}">{{ $caseStudyTitle }}</h3>
+                    <p class="hc-desc">{{ $caseStudyDesc }}</p>
+                    @if($caseStudyOutcome !== '')
+                        <div class="hc-outcome" title="{{ $caseStudyOutcome }}"><i class="fa-solid fa-circle-check" aria-hidden="true"></i><span>{{ $caseStudyOutcome }}</span></div>
+                    @endif
+                    <a href="{{ route('case-studies.show', $listing->slug) }}" class="hc-link">
+                        <span>Read case study</span>
+                        <span class="hc-link-arrow"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg></span>
+                    </a>
                 </article>
             @empty
                 <div class="col-12">
                     <p class="text-center text-muted mb-0">Case studies will appear here once they are published.</p>
                 </div>
             @endforelse
-        </div>
-
-        <div class="section-footer">
-            <a href="{{ route('case-studies.index') }}" class="armely-home-link">
-                <span>View {{ $caseStudyCount }} Case Studies</span>
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
-            </a>
         </div>
     </div>
 </section>

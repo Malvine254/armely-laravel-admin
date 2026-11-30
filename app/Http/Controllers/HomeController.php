@@ -1405,8 +1405,10 @@ class HomeController extends Controller
                 ->select('id', 'category', 'listing_image', 'body', 'pdf_url')
                 ->orderByDesc('id');
 
-            if (Schema::hasColumn('industry_listings', 'title')) {
-                $query->addSelect('title');
+            foreach (['title', 'outcome_tag', 'technology'] as $optionalColumn) {
+                if (Schema::hasColumn('industry_listings', $optionalColumn)) {
+                    $query->addSelect($optionalColumn);
+                }
             }
 
             return $query
