@@ -1,207 +1,216 @@
+@php
+    $articlePath = \App\Support\BlogUrl::path($blog);
+    $articleUrl  = 'armely.com' . $articlePath;
+    $published   = $blog->date ? \Carbon\Carbon::parse($blog->date)->format('F j, Y') : null;
+    $author      = trim((string) ($blog->author ?? '')) ?: 'Armely Team';
+    $wordCount   = str_word_count(strip_tags($bodyHtml));
+    $readMinutes = max(1, (int) round($wordCount / 220));
+
+    $logoPath = public_path('images/logo/armely-logo-email.png');
+    $hasLogo  = file_exists($logoPath);
+
+    $featuredSrc = null;
+    if (!empty($blog->image_path)) {
+        $candidate = \App\Support\BlogMedia::filesystemPath($blog->image_path);
+        if (str_starts_with($candidate, 'http://') || str_starts_with($candidate, 'https://') || file_exists($candidate)) {
+            $featuredSrc = $candidate;
+        }
+    }
+@endphp
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<title>{{ $blog->title }} | Armely</title>
 <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    /* Page box: content area sits inside these margins; header/footer live in the margins. */
+    @page { margin: 26mm 20mm 22mm 20mm; }
+
+    * { box-sizing: border-box; }
 
     body {
+        margin: 0;
         font-family: 'DejaVu Sans', Arial, sans-serif;
-        font-size: 10.5pt;
+        font-size: 9.6pt;
+        line-height: 1.55;
         color: #1f2937;
-        background: #ffffff;
-        line-height: 1.7;
     }
 
-    /* ── Header ── */
-    .page-header {
-        background: #1e3a6d;
-        padding: 16px 32px;
+    /* ── Running header (every page) ── */
+    #page-header {
+        position: fixed;
+        top: -18mm; left: 0; right: 0;
+        height: 12mm;
+        border-bottom: 1.2pt solid #1e3a6d;
     }
-    .page-header-inner { display: table; width: 100%; }
-    .header-logo-cell  { display: table-cell; vertical-align: middle; width: 55%; }
-    .header-label-cell {
-        display: table-cell; vertical-align: middle; text-align: right;
-        color: #9cc8ff; font-size: 8.5pt; letter-spacing: 1px;
-        text-transform: uppercase; font-weight: 700;
+    #page-header table { width: 100%; border-collapse: collapse; }
+    #page-header td { vertical-align: bottom; padding: 0 0 2.2mm 0; }
+    #page-header .logo img { height: 7mm; width: auto; }
+    #page-header .logo-text { font-size: 17pt; font-weight: 700; color: #2556a8; letter-spacing: -0.5px; }
+    #page-header .label {
+        text-align: right; font-size: 7pt; color: #5b6b85;
+        letter-spacing: 1.4px; text-transform: uppercase;
     }
-    .logo-wordmark {
-        font-size: 22pt; font-weight: 700; color: #ffffff; letter-spacing: -0.5px;
-    }
-    .logo-wordmark span { color: #7ab3f4; }
-    .logo-tagline {
-        font-size: 7.5pt; color: #9cc8ff; letter-spacing: 1.8px;
-        text-transform: uppercase; margin-top: 2px;
-    }
-    .accent-bar { height: 4px; background: #4a8fd4; }
+    #page-header .label b { color: #1e3a6d; }
 
-    /* ── Cover band ── */
-    .cover-band {
-        background: #f5f8ff;
-        border-bottom: 3px solid #2f5597;
-        padding: 26px 32px 22px;
+    /* ── Running footer (every page) ── */
+    #page-footer {
+        position: fixed;
+        bottom: -15mm; left: 0; right: 0;
+        height: 9mm;
+        border-top: 0.6pt solid #cfd9ea;
+        font-size: 7pt; color: #7b8aa3;
     }
-    .article-eyebrow {
-        font-size: 8pt; color: #2f5597; text-transform: uppercase;
-        letter-spacing: 1.6px; font-weight: 700; margin-bottom: 10px;
-    }
-    .article-title {
-        font-size: 20pt; font-weight: 700; color: #153462;
-        line-height: 1.2; margin-bottom: 16px;
-    }
-    .article-meta-row {
-        display: table; width: 100%; font-size: 8.5pt; color: #4b6388;
-        border-top: 1px solid #dbe7ff; padding-top: 12px;
-    }
-    .meta-left  { display: table-cell; vertical-align: middle; }
-    .meta-right { display: table-cell; vertical-align: middle; text-align: right; color: #2f5597; font-weight: 600; }
-    .meta-pill {
-        display: inline-block; background: #e8f0fd; border: 1px solid #c4d6f5;
-        border-radius: 20px; padding: 2px 10px; margin-right: 8px;
-        font-size: 8pt; color: #2f5597; font-weight: 600;
-    }
+    #page-footer table { width: 100%; border-collapse: collapse; }
+    #page-footer td { padding-top: 2.4mm; vertical-align: top; }
+    #page-footer .brand { color: #1e3a6d; font-weight: 700; }
+    #page-footer .title { text-align: center; color: #94a3b8; }
+    #page-footer .pageno { text-align: right; white-space: nowrap; }
 
-    /* ── Featured image ── */
-    .featured-image-wrap {
-        margin: 22px 32px 0;
-        text-align: center;
-        border-radius: 8px;
-        overflow: hidden;
-        border: 1px solid #dbe7ff;
+    /* ── Title block (first page) ── */
+    .eyebrow {
+        font-size: 7.5pt; font-weight: 700; color: #2f6fd0;
+        letter-spacing: 1.8px; text-transform: uppercase;
+        margin: 2mm 0 3mm;
     }
-    .featured-image-wrap img {
-        max-width: 100%;
-        height: auto;
-        display: block;
-        margin: 0 auto;
+    .eyebrow .dot { color: #b8c6dc; }
+    h1.title {
+        font-size: 23pt; line-height: 1.18; font-weight: 700;
+        color: #12294f; margin: 0 0 5mm; letter-spacing: -0.3px;
     }
+    .meta { width: 100%; border-collapse: collapse; margin-bottom: 5mm; }
+    .meta td {
+        vertical-align: top; padding: 2.4mm 4mm 2.4mm 0;
+        border-top: 0.6pt solid #dbe3f0; border-bottom: 0.6pt solid #dbe3f0;
+    }
+    .meta td + td { padding-left: 4mm; border-left: 0.6pt solid #dbe3f0; }
+    .meta .k {
+        display: block; font-size: 6.5pt; color: #8a97ad;
+        text-transform: uppercase; letter-spacing: 1.2px; margin-bottom: 0.6mm;
+    }
+    .meta .v { font-size: 8.8pt; font-weight: 700; color: #1e3a6d; }
 
-    /* ── Body ── */
-    .article-body {
-        padding: 22px 32px 32px;
-        font-size: 10.5pt; color: #1f2937; line-height: 1.75;
+    .hero { margin: 0 0 6mm; }
+    .hero img { width: 100%; height: auto; border-radius: 4px; }
+
+    /* ── Article body ── */
+    .body p { margin: 0 0 2.6mm; }
+    .body > p:first-child { font-size: 11pt; line-height: 1.55; color: #334155; }
+
+    .body h2 {
+        font-size: 13.5pt; line-height: 1.3; font-weight: 700; color: #12294f;
+        margin: 7mm 0 3mm; padding: 0 0 0 3mm;
+        border-left: 1.4mm solid #2f6fd0;
+        page-break-after: avoid; page-break-inside: avoid;
     }
-    .article-body p { margin-bottom: 11px; }
-    .article-body h1, .article-body h2 {
-        font-size: 15pt; color: #153462; font-weight: 700;
-        margin: 24px 0 10px; padding-bottom: 6px; border-bottom: 2px solid #dbe7ff;
+    .body h3 {
+        font-size: 11.5pt; font-weight: 700; color: #1e3a6d;
+        margin: 6mm 0 2.4mm; page-break-after: avoid;
     }
-    .article-body h3 {
-        font-size: 12.5pt; color: #2f5597; font-weight: 700; margin: 20px 0 8px;
+    .body h4, .body h5, .body h6 {
+        font-size: 10pt; font-weight: 700; color: #1e3a6d;
+        margin: 4mm 0 2mm; page-break-after: avoid;
     }
-    .article-body h4, .article-body h5, .article-body h6 {
-        font-size: 11pt; color: #2f5597; font-weight: 700; margin: 16px 0 7px;
+    .body h2 strong, .body h3 strong, .body h4 strong { color: inherit; }
+
+    .body ul, .body ol { margin: 0 0 3mm; padding-left: 6mm; }
+    .body li { margin: 0 0 1.4mm; padding-left: 1mm; }
+    .body li p { margin: 0; }
+
+    .body strong, .body b { color: #12294f; }
+    .body a { color: #2556a8; text-decoration: none; border-bottom: 0.5pt solid #9db7e3; }
+
+    .body blockquote {
+        margin: 3mm 0 4mm; padding: 3mm 4.5mm;
+        background: #f3f7fd; border-left: 1mm solid #2f6fd0;
+        color: #24406e; font-style: italic; font-size: 10pt;
+        page-break-inside: avoid;
     }
-    .article-body ul, .article-body ol { margin: 8px 0 12px 22px; }
-    .article-body li { margin-bottom: 5px; }
-    .article-body blockquote {
-        margin: 16px 0; padding: 12px 18px;
-        background: #f0f5ff; border-left: 4px solid #2f5597;
-        color: #324a73; font-style: italic; border-radius: 0 6px 6px 0;
-    }
-    .article-body table {
-        width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 9.5pt;
-    }
-    .article-body th {
-        background: #2f5597; color: #fff; padding: 8px 11px;
-        text-align: left; font-weight: 700;
-    }
-    .article-body td {
-        padding: 7px 11px; border: 1px solid #dbe7ff; vertical-align: top;
-    }
-    .article-body tr:nth-child(even) td { background: #f5f8ff; }
-    .article-body img {
-        max-width: 100%;
-        width: auto;
-        height: auto;
-        display: block;
-        margin: 14px auto;
-        border-radius: 6px;
-        border: 1px solid #dbe7ff;
-    }
-    .article-body a { color: #2f5597; text-decoration: underline; word-break: break-all; }
-    .article-body strong, .article-body b { color: #153462; }
-    .article-body pre, .article-body code {
-        font-family: 'DejaVu Sans Mono', monospace; font-size: 9pt;
-        background: #f1f5f9; border-radius: 4px; padding: 2px 6px;
-    }
-    .article-body pre {
-        padding: 11px 15px; margin: 10px 0; white-space: pre-wrap;
-        word-break: break-word; border-left: 3px solid #2f5597;
+    .body blockquote p { margin: 0; }
+
+    .body table { width: 100%; border-collapse: collapse; margin: 3mm 0 4mm; font-size: 8.8pt; }
+    .body th { background: #1e3a6d; color: #fff; padding: 2mm 3mm; text-align: left; }
+    .body td { padding: 1.8mm 3mm; border-bottom: 0.6pt solid #dbe3f0; vertical-align: top; }
+
+    .body img {
+        max-width: 100%; height: auto; display: block;
+        margin: 4mm auto; border-radius: 4px; page-break-inside: avoid;
     }
 
-    /* ── Footer ── */
-    .section-divider { border: none; border-top: 1px solid #dbe7ff; margin: 20px 32px 0; }
-    .pdf-footer {
-        border-top: 2px solid #dbe7ff; padding: 14px 32px;
-        background: #f7faff; display: table; width: 100%;
-        font-size: 8pt; color: #7b8fad;
+    .body pre, .body code {
+        font-family: 'DejaVu Sans Mono', monospace; font-size: 8.4pt;
+        background: #f1f5f9; border-radius: 3px; padding: 0.4mm 1.2mm;
     }
-    .footer-left  { display: table-cell; vertical-align: middle; }
-    .footer-right { display: table-cell; vertical-align: middle; text-align: right; color: #2f5597; font-weight: 700; font-size: 9pt; }
+    .body pre { padding: 3mm 4mm; white-space: pre-wrap; border-left: 1mm solid #2f6fd0; }
+
+    .body hr { border: 0; border-top: 0.6pt solid #dbe3f0; margin: 5mm 0; }
+
+    /* ── Closing call-to-action ── */
+    .closing {
+        margin-top: 8mm; padding: 5mm 6mm;
+        background: #12294f; color: #dbe6f7; border-radius: 4px;
+        page-break-inside: avoid;
+    }
+    .closing .h { font-size: 11.5pt; font-weight: 700; color: #ffffff; margin-bottom: 1.5mm; }
+    .closing .t { font-size: 8.8pt; line-height: 1.5; margin-bottom: 2.5mm; }
+    .closing .links { font-size: 8.5pt; font-weight: 700; color: #8fc0ff; }
+    .closing .links .sep { color: #4d6a99; padding: 0 2mm; }
+
+    .source-note { margin-top: 4mm; font-size: 7pt; color: #94a3b8; text-align: center; }
 </style>
 </head>
 <body>
 
-{{-- Header --}}
-<div class="page-header">
-    <div class="page-header-inner">
-        <div class="header-logo-cell">
-            <div class="logo-wordmark">armely<span>&reg;</span></div>
-            <div class="logo-tagline">Technology &amp; Business Solutions</div>
-        </div>
-        <div class="header-label-cell">Insights &nbsp;&bull;&nbsp; Blog Article</div>
-    </div>
-</div>
-<div class="accent-bar"></div>
-
-{{-- Cover --}}
-<div class="cover-band">
-    <div class="article-eyebrow">&#9632;&nbsp; Armely Blog</div>
-    <div class="article-title">{{ $blog->title }}</div>
-    <div class="article-meta-row">
-        <div class="meta-left">
-            <span class="meta-pill">By {{ $blog->author ?? 'Armely Team' }}</span>
-            @if($blog->date)
-                <span class="meta-pill">{{ \Carbon\Carbon::parse($blog->date)->format('F j, Y') }}</span>
+<div id="page-header">
+    <table><tr>
+        <td class="logo">
+            @if($hasLogo)
+                <img src="{{ $logoPath }}" alt="Armely">
+            @else
+                <span class="logo-text">armely</span>
             @endif
-        </div>
-        <div class="meta-right">armely.com{{ \App\Support\BlogUrl::path($blog) }}</div>
-    </div>
+        </td>
+        <td class="label"><b>Insights</b> &nbsp;|&nbsp; Technology &amp; Business Solutions</td>
+    </tr></table>
 </div>
 
-{{-- Featured image --}}
-@if($blog->image_path)
-@php
-    $imgPath = $blog->image_path;
-    $featuredSrc = \App\Support\BlogMedia::filesystemPath($imgPath);
-    if (str_starts_with($featuredSrc, 'http://') || str_starts_with($featuredSrc, 'https://')) {
-        $featuredExists = true;
-    } else {
-        $featuredExists = file_exists($featuredSrc);
-    }
-@endphp
-@if($featuredExists)
-<div class="featured-image-wrap">
+<div id="page-footer">
+    <table><tr>
+        <td style="width:34%"><span class="brand">armely.com</span> &nbsp;&middot;&nbsp; &copy; {{ date('Y') }} Armely</td>
+        <td class="title" style="width:46%">{{ \Illuminate\Support\Str::limit($blog->title, 60) }}</td>
+        <td class="pageno" style="width:20%"></td>
+    </tr></table>
+</div>
+
+<div class="eyebrow">Armely Blog <span class="dot">&nbsp;&bull;&nbsp;</span> Article</div>
+<h1 class="title">{{ $blog->title }}</h1>
+
+<table class="meta"><tr>
+    <td><span class="k">Written by</span><span class="v">{{ $author }}</span></td>
+    @if($published)
+        <td><span class="k">Published</span><span class="v">{{ $published }}</span></td>
+    @endif
+    <td><span class="k">Reading time</span><span class="v">{{ $readMinutes }} min read</span></td>
+</tr></table>
+
+@if($featuredSrc)
+<div class="hero">
     <img src="{{ $featuredSrc }}" alt="{{ $blog->title }}">
 </div>
 @endif
-@endif
 
-{{-- Article body --}}
-<div class="article-body">
+<div class="body">
     {!! $bodyHtml !!}
 </div>
 
-<hr class="section-divider">
+<div class="closing">
+    <div class="h">Talk to Armely</div>
+    <div class="t">Want help putting these ideas into practice? Our team helps organisations turn technology into measurable business results.</div>
+    <div class="links">armely.com/contact<span class="sep">|</span>armely.com/blog</div>
+</div>
 
-{{-- Footer --}}
-<div class="pdf-footer">
-    <div class="footer-left">
-        &copy; {{ date('Y') }} Armely &middot; armely.com &middot; All rights reserved. &nbsp;
-        Generated {{ now()->format('F j, Y') }}.
-    </div>
-    <div class="footer-right">armely.com</div>
+<div class="source-note">
+    Read online at {{ $articleUrl }} &nbsp;&middot;&nbsp; Downloaded {{ now()->format('F j, Y') }}
 </div>
 
 </body>

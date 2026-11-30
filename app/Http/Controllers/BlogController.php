@@ -452,6 +452,15 @@ class BlogController extends Controller
         $rawBody = $bodyColumn ? ($raw->{$bodyColumn} ?? '') : '';
         $bodyHtml = $this->prepareBodyForPdf((string) $rawBody);
 
+        $pdf = $this->renderBlogPdf($blog, $bodyHtml);
+
+        $filename = Str::slug($blog->title ?: 'armely-article') . '.pdf';
+
+        return $pdf->download($filename);
+    }
+
+    private function renderBlogPdf(object $blog, string $bodyHtml): \Barryvdh\DomPDF\PDF
+    {
         $pdf = Pdf::loadView('blog.pdf', compact('blog', 'bodyHtml'))
             ->setPaper('a4', 'portrait')
             ->setOptions([
@@ -463,9 +472,27 @@ class BlogController extends Controller
                 'allowed_protocols'    => ['http://', 'https://', 'file://'],
             ]);
 
-        $filename = Str::slug($blog->title ?: 'armely-article') . '.pdf';
+        // dompdf can't resolve counter(pages) in CSS, so stamp "Page X of Y" onto each
+        // page after layout, right-aligned in the running footer (see blog/pdf.blade.php).
+        $pdf->render(); // through the wrapper so download() does not render again
+        $dompdf = $pdf->getDomPDF();
+        $canvas  = $dompdf->getCanvas();
+        $metrics = $dompdf->getFontMetrics();
+        $font    = $metrics->getFont('DejaVu Sans');
+        $size    = 7;
+        $label   = 'Page {PAGE_NUM} of {PAGE_COUNT}';
+        $width   = $metrics->getTextWidth('Page ' . $canvas->get_page_count() . ' of ' . $canvas->get_page_count(), $font, $size);
+        $rightMargin = 20 / 25.4 * 72; // 20mm page margin, in points
+        $canvas->page_text(
+            $canvas->get_width() - $rightMargin - $width,
+            $canvas->get_height() - (13.2 / 25.4 * 72),
+            $label,
+            $font,
+            $size,
+            [0.48, 0.54, 0.64]
+        );
 
-        return $pdf->download($filename);
+        return $pdf;
     }
 
     private function prepareBodyForPdf(string $html): string
@@ -477,6 +504,21 @@ class BlogController extends Controller
         // Strip scripts, styles, iframes
         $html = preg_replace('/<(script|style|iframe|noscript)\b[^>]*>.*?<\/\1>/is', '', $html) ?? $html;
         $html = preg_replace('/<(script|style|iframe)\b[^>]*\/?>/is', '', $html) ?? $html;
+
+        // Editor-pasted inline styles/classes/fonts fight the print stylesheet; drop them
+        // (img tags are rebuilt below anyway).
+        $html = preg_replace('/\s(style|class|face|size|color|align|width|height)\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html) ?? $html;
+        $html = preg_replace('/<\/?font\b[^>]*>/i', '', $html) ?? $html;
+
+        // Empty spacer paragraphs (<p>&nbsp;</p>, <p><br></p>) create ragged gaps.
+        $html = preg_replace('/<p>(\s|&nbsp;|&#160;|\xC2\xA0|<br\s*\/?>)*<\/p>/i', '', $html) ?? $html;
+
+        // A paragraph that is only an italic quotation reads better as a pull quote.
+        $html = preg_replace(
+            '/<p>\s*<em>\s*((?:&ldquo;|&quot;|“|")(?:(?!<\/?p\b).)*?)<\/em>\s*<\/p>/is',
+            '<blockquote><p>$1</p></blockquote>',
+            $html
+        ) ?? $html;
 
         // Convert img src to absolute filesystem paths so dompdf can embed them
         $html = preg_replace_callback(
