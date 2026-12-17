@@ -56,7 +56,8 @@
     <main class="auth-container">
         <section class="auth-card">
             <div class="auth-header">
-                <img class="auth-logo" src="{{ asset(now()->month === 12 ? 'images/logo/main-logo.png' : 'images/logo/admin-wordmark.svg') }}" alt="Armely">
+                @php($logoPath = now()->month === 12 ? 'images/logo/main-logo.png' : 'images/logo/admin-wordmark.svg')
+                <img class="auth-logo" src="{{ asset($logoPath) }}?v={{ filemtime(public_path($logoPath)) }}" alt="Armely">
                 <h1>Welcome back</h1>
                 <p>Sign in to manage website content</p>
             </div>

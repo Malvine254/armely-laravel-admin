@@ -40,10 +40,12 @@ class ClientsPageTest extends TestCase
             ['2027-01-01 00:00:00', 'logo-replace-v2.png', 'armely-logo'],
         ] as [$date, $logo, $class]) {
             $this->travelTo(Carbon::parse($date, config('app.timezone')));
+            $logoPath = 'images/logo/'.$logo;
+            $logoUrl = asset($logoPath).'?v='.filemtime(public_path($logoPath));
 
             $this->get(route('clients.index'))
                 ->assertOk()
-                ->assertSee('<img src="'.asset('images/logo/'.$logo).'" alt="Armely logo" class="img-fluid '.$class.'"', false);
+                ->assertSee('<img src="'.$logoUrl.'" alt="Armely logo" class="img-fluid '.$class.'"', false);
         }
 
         $this->travelBack();

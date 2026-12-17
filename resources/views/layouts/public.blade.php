@@ -1183,7 +1183,8 @@ main .service-card {
                         <div class="logo d-flex align-items-center" style="padding: 0; margin: 0;">
                             <a href="{{ url('/') }}" class="armely-logo-wrap" style="margin: 0; padding: 0;" aria-label="Armely home">
                                 @php($isChristmas = now()->month === 12)
-                                <img src="{{ asset($isChristmas ? 'images/logo/main-logo.png' : 'images/logo/logo-replace-v2.png') }}" alt="Armely logo" class="img-fluid armely-logo{{ $isChristmas ? ' armely-logo--christmas' : '' }}" />
+                                @php($logoPath = $isChristmas ? 'images/logo/main-logo.png' : 'images/logo/logo-replace-v2.png')
+                                <img src="{{ asset($logoPath) }}?v={{ filemtime(public_path($logoPath)) }}" alt="Armely logo" class="img-fluid armely-logo{{ $isChristmas ? ' armely-logo--christmas' : '' }}" />
                             </a>
                         </div>
                     </div>

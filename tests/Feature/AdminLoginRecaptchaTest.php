@@ -37,10 +37,12 @@ class AdminLoginRecaptchaTest extends TestCase
             ['2027-01-01 00:00:00', 'admin-wordmark.svg'],
         ] as [$date, $logo]) {
             $this->travelTo(\Illuminate\Support\Carbon::parse($date, config('app.timezone')));
+            $logoPath = 'images/logo/'.$logo;
+            $logoUrl = asset($logoPath).'?v='.filemtime(public_path($logoPath));
             $this->get(route('admin.login'))->assertOk()
-                ->assertSee('src="'.asset('images/logo/'.$logo).'"', false);
+                ->assertSee('src="'.$logoUrl.'"', false);
             $this->get(route('admin.reset'))->assertOk()
-                ->assertSee('src="'.asset('images/logo/'.$logo).'"', false)
+                ->assertSee('src="'.$logoUrl.'"', false)
                 ->assertSee('action="'.route('admin.reset.post').'"', false);
         }
         $this->travelBack();
