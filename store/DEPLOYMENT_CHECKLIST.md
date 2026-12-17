@@ -205,6 +205,11 @@
 - Build from the `store` directory with `npm run build` and deploy the resulting
   public build assets along with the PHP changes. The category cache key is
   versioned so old representative images are not reused.
+- Customer and administrator logins require Google reCAPTCHA. Configure
+  `CAPTURE_SITE_KEY` and `CAPTURE_SERVER_SIDE_KEY` for the store and authorize
+  its host with Google before deployment. Login fails closed when verification
+  is unavailable, including when `RECAPTCHA_BYPASS` is set. Deploy the rebuilt
+  manifest and assets together with the PHP changes.
 - Verify category navigation, favorites, and loading-error retry states.
 - Recommendations use the existing personalization preference. With consent,
   recent/frequent searches (up to three, within 90 days) query the catalog

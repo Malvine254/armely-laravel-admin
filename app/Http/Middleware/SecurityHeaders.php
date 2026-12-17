@@ -18,7 +18,7 @@ class SecurityHeaders
         // Tighten further by replacing 'unsafe-inline' with nonces once templates are refactored.
         $csp = implode('; ', [
             "default-src 'self'",
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval' "
+            "script-src 'self' 'unsafe-inline' "
                 . "code.jquery.com "
                 . "cdn.datatables.net "
                 . "cdn.jsdelivr.net "
@@ -86,25 +86,7 @@ class SecurityHeaders
             "base-uri 'self'",
             "form-action 'self'",
         ]);
-        $response->headers->set('Content-Security-Policy', $csp);
-
-        // Referrer Policy
-        $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
-
-        // Strict Transport Security (HSTS)
-        $response->headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-
-        // X-Content-Type-Options
-        $response->headers->set('X-Content-Type-Options', 'nosniff');
-
-        // X-Frame-Options
-        $response->headers->set('X-Frame-Options', 'SAMEORIGIN');
-
-        // Cross Origin Resource Policy (CORP) - use cross-origin to allow external resources
-        $response->headers->set('Cross-Origin-Resource-Policy', 'cross-origin');
-
-        // Permissions Policy — disable browser features not needed, but allow microphone for chat bot
-        $response->headers->set('Permissions-Policy', 'geolocation=(), camera=(), microphone=(self)');
+        $response->headers->set('Content-Security-Policy-Report-Only', $csp);
 
         return $response;
     }

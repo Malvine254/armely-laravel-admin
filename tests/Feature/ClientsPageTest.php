@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Middleware\LogActivity;
+use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 class ClientsPageTest extends TestCase
@@ -26,5 +27,25 @@ class ClientsPageTest extends TestCase
         $html = view('partials.home-hero-1000', ['industryListings' => []])->render();
 
         $this->assertStringContainsString('href="'.route('clients.index').'"', $html);
+    }
+
+    public function test_header_logo_changes_only_during_december(): void
+    {
+        $this->withoutMiddleware(LogActivity::class);
+
+        foreach ([
+            ['2026-11-30 23:59:59', 'logo-replace-v2.png', 'armely-logo'],
+            ['2026-12-01 00:00:00', 'main-logo.png', 'armely-logo armely-logo--christmas'],
+            ['2026-12-31 23:59:59', 'main-logo.png', 'armely-logo armely-logo--christmas'],
+            ['2027-01-01 00:00:00', 'logo-replace-v2.png', 'armely-logo'],
+        ] as [$date, $logo, $class]) {
+            $this->travelTo(Carbon::parse($date, config('app.timezone')));
+
+            $this->get(route('clients.index'))
+                ->assertOk()
+                ->assertSee('<img src="'.asset('images/logo/'.$logo).'" alt="Armely logo" class="img-fluid '.$class.'"', false);
+        }
+
+        $this->travelBack();
     }
 }

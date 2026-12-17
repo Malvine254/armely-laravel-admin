@@ -348,12 +348,14 @@
                 <span>Mela AI</span>
             </a>
         </li>
+        @if(auth('admin')->user()->isSuperAdmin())
         <li>
             <a href="{{ route('admin.admins') }}" class="nav-link {{ request()->routeIs('admin.admins*') ? 'active' : '' }}">
                 <i class="fas fa-user-shield"></i>
                 <span>Manage Admins</span>
             </a>
         </li>
+        @endif
         <li>
             <a href="{{ route('admin.profile') }}" class="nav-link {{ request()->routeIs('admin.profile') ? 'active' : '' }}">
                 <i class="fas fa-user"></i>

@@ -681,6 +681,7 @@
                                     <small class="text-muted">View activity</small>
                                 </a>
                             </div>
+                            @if(auth('admin')->user()->isSuperAdmin())
                             <div class="col-6">
                                 <a href="{{ route('admin.admins') }}" class="quick-action-btn">
                                     <i class="fas fa-users-cog"></i>
@@ -688,6 +689,7 @@
                                     <small class="text-muted">Manage team</small>
                                 </a>
                             </div>
+                            @endif
                             <div class="col-6">
                                 <a href="{{ route('admin.tables') }}" class="quick-action-btn">
                                     <i class="fas fa-table"></i>

@@ -300,10 +300,10 @@ export const useAuthStore = defineStore('auth', () => {
     getAuthStorage().setItem(getStorageKeys().restricted, String(!!restricted))
   }
 
-  const login = async ({ email, password, remember = false, context = currentContext.value }) => {
+  const login = async ({ email, password, captchaToken, remember = false, context = currentContext.value }) => {
     try {
       syncContext(context)
-      const response = await axios.post(`${API_BASE_URL}/auth/login`, { email, password })
+      const response = await axios.post(`${API_BASE_URL}/auth/login`, { email, password, 'g-recaptcha-response': captchaToken })
       if (response.data?.success) {
         const payload = response.data.data
         

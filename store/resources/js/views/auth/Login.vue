@@ -80,7 +80,9 @@
             <router-link to="/forgot-password" class="text-sm font-medium" style="color: #2F5597;">Forgot password?</router-link>
           </div>
 
-          <button type="submit" :disabled="loading || !isFormValid" class="w-full px-6 py-3 text-white font-semibold rounded-lg transition transform hover:scale-105 active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed disabled:transform-none flex items-center justify-center gap-2" style="background: linear-gradient(90deg, #2F5597, #1f4788);">
+          <LoginRecaptcha ref="captcha" v-model="captchaToken" />
+
+          <button type="submit" :disabled="loading || !isFormValid || !captchaToken" class="w-full px-6 py-3 text-white font-semibold rounded-lg transition transform hover:scale-105 active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed disabled:transform-none flex items-center justify-center gap-2" style="background: linear-gradient(90deg, #2F5597, #1f4788);">
             <svg v-if="loading" class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
               <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
@@ -123,6 +125,7 @@ import { normalizeLocalAssetUrl } from '@/services/runtimeConfig'
 import { useAuthStore } from '../../stores/authStore'
 import { useCartStore } from '../../stores/cartStore'
 import { useToastStore } from '../../stores/toastStore'
+import LoginRecaptcha from '@/components/LoginRecaptcha.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -137,6 +140,8 @@ const showResendActivation = ref(false)
 const pendingApproval = ref(false)
 const accountSuspended = ref(false)
 const loading = ref(false)
+const captcha = ref(null)
+const captchaToken = ref('')
 const resendActivationLoading = ref(false)
 const resendActivationCooldown = ref(0)
 let resendActivationTimer = null
@@ -220,7 +225,7 @@ const handleLogin = async () => {
 
   loading.value = true
   try {
-    const result = await authStore.login({ email: email.value, password: password.value, remember: rememberMe.value })
+    const result = await authStore.login({ email: email.value, password: password.value, remember: rememberMe.value, captchaToken: captchaToken.value })
     if (result.ok) {
       cartStore.mergeGuestCartIntoCurrentUser()
       showResendActivation.value = false
@@ -249,6 +254,7 @@ const handleLogin = async () => {
   } catch (error) {
     toastStore.addToast(error.response?.data?.message || 'Login failed', 'warning')
   } finally {
+    captcha.value?.reset()
     loading.value = false
   }
 }

@@ -36,35 +36,16 @@ class AuthController extends Controller
             'password.required' => 'Password is required',
         ]);
 
-        Log::debug('Admin login attempt', ['email' => $credentials['email']]);
-
-        try {
-            $attemptResult = Auth::guard('admin')->attempt($credentials, $request->filled('remember'));
-            Log::debug('Auth attempt result', ['result' => $attemptResult, 'email' => $credentials['email']]);
-            
-            if ($attemptResult) {
-                Log::info('Admin logged in successfully', ['email' => $credentials['email']]);
-                $request->session()->regenerate();
-                // Always land on admin dashboard to avoid stale intended URLs from store browsing session.
-                return redirect('/admin/dashboard');
-            }
-        } catch (\Exception $e) {
-            // Handle bcrypt errors (usually plain text passwords)
-            Log::error('Admin login error: ' . $e->getMessage(), ['email' => $credentials['email'], 'trace' => $e->getTraceAsString()]);
-            
-            // Check if admin exists to give targeted error
-            $admin = \App\Models\Admin::where('email', $credentials['email'])->first();
-            if ($admin && !Hash::check($credentials['password'], $admin->password)) {
-                Log::debug('Password mismatch for existing admin', ['email' => $credentials['email']]);
-                return back()->withErrors([
-                    'email' => 'The password is incorrect.',
-                ])->onlyInput('email');
-            }
+        $request->attributes->set('admin_auth_attempted', true);
+        if (Auth::guard('admin')->attemptWhen($credentials, fn (Admin $admin) => $admin->isActive(), $request->filled('remember'))) {
+            $request->session()->regenerate();
+            $request->attributes->set('admin_auth_succeeded', true);
+            return redirect('/admin/dashboard');
         }
 
         Log::warning('Admin login failed', ['email' => $credentials['email']]);
         return back()->withErrors([
-            'email' => 'The provided credentials do not match our records.',
+            'email' => 'Unable to sign in with the provided credentials.',
         ])->onlyInput('email');
     }
 
@@ -99,7 +80,7 @@ class AuthController extends Controller
         $token = Str::random(64);
 
         // Store token in database (use configured table name)
-        $resetTable = config('auth.passwords.users.table', 'password_reset_tokens');
+        $resetTable = config('auth.passwords.admins.table');
         try {
             DB::table($resetTable)->updateOrInsert(
                 ['email' => $email],
@@ -143,32 +124,30 @@ class AuthController extends Controller
             'password' => 'required|min:8|confirmed',
         ]);
 
-        // Verify token (use configured table name and handle missing table)
-        $resetTable = config('auth.passwords.users.table', 'password_reset_tokens');
-        try {
+        $resetTable = config('auth.passwords.admins.table');
+        $reset = DB::transaction(function () use ($resetTable, $request) {
             $passwordReset = DB::table($resetTable)
                 ->where('email', $request->email)
+                ->lockForUpdate()
                 ->first();
-        } catch (QueryException $e) {
-            Log::error('Password reset lookup error: ' . $e->getMessage());
-            return back()->withErrors(['email' => 'Password reset is currently unavailable. Please contact the site administrator.']);
-        }
 
-        if (!$passwordReset || !Hash::check($request->token, $passwordReset->token)) {
-            return back()->withErrors(['email' => 'Invalid or expired reset token.']);
-        }
+            if (!$passwordReset || !$passwordReset->created_at
+                || !\Illuminate\Support\Carbon::parse($passwordReset->created_at)->addMinutes(config('auth.passwords.admins.expire'))->isFuture()
+                || !Hash::check($request->token, $passwordReset->token)) {
+                return false;
+            }
 
-        // Update password
-        $admin = Admin::where('email', $request->email)->first();
-        $admin->password = Hash::make($request->password);
-        $admin->save();
-
-        // Delete token (best-effort)
-        try {
+            $admin = Admin::where('email', $request->email)->lockForUpdate()->firstOrFail();
+            $admin->password = Hash::make($request->password);
+            $admin->setRememberToken(Str::random(60));
+            $admin->save();
             DB::table($resetTable)->where('email', $request->email)->delete();
-        } catch (QueryException $e) {
-            // Log and continue
-            Log::warning('Failed to delete password reset token: ' . $e->getMessage());
+
+            return true;
+        });
+
+        if (!$reset) {
+            return back()->withErrors(['email' => 'Invalid or expired reset token.']);
         }
 
         return redirect()->route('admin.login')->with('success', 'Your password has been reset successfully!');

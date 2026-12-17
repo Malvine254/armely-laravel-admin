@@ -723,9 +723,12 @@ Route::get('/admin-login', [AuthController::class, 'showLogin'])->name('admin.lo
 
 Route::prefix('admin')->group(function () {
     Route::get('/login', [AuthController::class, 'showLogin'])->name('admin.login');
-    Route::post('/login', [AuthController::class, 'login'])->name('admin.login.post');
+    Route::post('/login', [AuthController::class, 'login'])->middleware([
+        \App\Http\Middleware\ThrottleAdminAuthentication::class.':login',
+        \App\Http\Middleware\VerifyAdminLoginRecaptcha::class,
+    ])->name('admin.login.post');
     Route::get('/forgot-password', [AuthController::class, 'showReset'])->name('admin.reset');
-    Route::post('/forgot-password', [AuthController::class, 'sendResetLink'])->name('admin.reset.post');
+    Route::post('/forgot-password', [AuthController::class, 'sendResetLink'])->middleware(\App\Http\Middleware\ThrottleAdminAuthentication::class.':reset')->name('admin.reset.post');
     Route::get('/reset-password/{token}', [AuthController::class, 'showResetForm'])->name('admin.password.reset');
     Route::post('/reset-password', [AuthController::class, 'resetPassword'])->name('admin.password.update');
 });
@@ -861,10 +864,12 @@ Route::prefix('admin')->middleware(['admin', \App\Http\Middleware\ReindexMelaKno
     Route::get('/mela/sessions', [MelaSessionController::class, 'index'])->name('admin.mela.sessions.index');
     Route::get('/mela/sessions/{conversation}', [MelaSessionController::class, 'show'])->name('admin.mela.sessions.show');
 
-    Route::get('/admins', [AdminsController::class, 'index'])->name('admin.admins');
-    Route::post('/admins', [AdminsController::class, 'store'])->name('admin.admins.store');
-    Route::put('/admins/{id}', [AdminsController::class, 'update'])->name('admin.admins.update');
-    Route::delete('/admins/{id}', [AdminsController::class, 'destroy'])->name('admin.admins.delete');
+    Route::middleware(\App\Http\Middleware\EnsureSuperAdmin::class)->group(function () {
+        Route::get('/admins', [AdminsController::class, 'index'])->name('admin.admins');
+        Route::post('/admins', [AdminsController::class, 'store'])->name('admin.admins.store');
+        Route::put('/admins/{id}', [AdminsController::class, 'update'])->name('admin.admins.update');
+        Route::delete('/admins/{id}', [AdminsController::class, 'destroy'])->name('admin.admins.delete');
+    });
     
     // Reports
     Route::get('/reports', [ReportsController::class, 'index'])->name('admin.reports');

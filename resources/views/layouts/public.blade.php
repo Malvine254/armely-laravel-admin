@@ -373,6 +373,11 @@
     display: block;
 }
 
+.header .armely-logo--christmas {
+    width: 156px !important;
+    object-fit: contain;
+}
+
 .header .armely-registered {
     position: absolute;
     top: -1px;
@@ -389,6 +394,10 @@
         height: 68px !important;
     }
 
+    .header .armely-logo--christmas {
+        width: 140px !important;
+    }
+
     .header .armely-registered {
         top: 2px;
         right: -10px;
@@ -403,6 +412,10 @@
 
     .header .armely-logo {
         height: 60px !important;
+    }
+
+    .header .armely-logo--christmas {
+        width: 124px !important;
     }
 
     .header .armely-registered {
@@ -1169,7 +1182,8 @@ main .service-card {
                     <div class="col-lg-3 col-md-3 col-12 d-flex align-items-center">
                         <div class="logo d-flex align-items-center" style="padding: 0; margin: 0;">
                             <a href="{{ url('/') }}" class="armely-logo-wrap" style="margin: 0; padding: 0;" aria-label="Armely home">
-                                <img src="{{ asset('images/logo/logo-replace-v2.png') }}" alt="Armely logo" class="img-fluid armely-logo" />
+                                @php($isChristmas = now()->month === 12)
+                                <img src="{{ asset($isChristmas ? 'images/logo/main-logo.png' : 'images/logo/logo-replace-v2.png') }}" alt="Armely logo" class="img-fluid armely-logo{{ $isChristmas ? ' armely-logo--christmas' : '' }}" />
                             </a>
                         </div>
                     </div>

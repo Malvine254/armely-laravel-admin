@@ -58,10 +58,12 @@
             <router-link :to="{ name: 'forgot-password' }" class="text-sm font-medium" style="color: #2f5597;">Forgot password?</router-link>
           </div>
 
+          <LoginRecaptcha ref="captcha" v-model="captchaToken" />
+
           <!-- Submit Button -->
           <button
             type="submit"
-            :disabled="loading || !isFormValid"
+            :disabled="loading || !isFormValid || !captchaToken"
             class="w-full text-white py-3 px-4 rounded-lg font-semibold hover:brightness-110 focus:outline-none focus:ring-2 focus:ring-[#2f5597] focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition shadow-lg"
             style="background: linear-gradient(90deg, #2f5597, #1f4788);"
           >
@@ -97,6 +99,7 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/authStore'
 import { normalizeLocalAssetUrl } from '@/services/runtimeConfig'
+import LoginRecaptcha from '@/components/LoginRecaptcha.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -109,6 +112,8 @@ const form = ref({
 
 const loading = ref(false)
 const errorMessage = ref('')
+const captcha = ref(null)
+const captchaToken = ref('')
 
 const isFormValid = computed(() => {
   const emailValue = form.value.email.trim()
@@ -125,6 +130,7 @@ const handleLogin = async () => {
       email: form.value.email,
       password: form.value.password,
       remember: form.value.remember,
+      captchaToken: captchaToken.value,
       context: 'admin',
     })
 
@@ -150,6 +156,7 @@ const handleLogin = async () => {
     errorMessage.value = 'Login failed. Please try again.'
     console.error('Login error:', error)
   } finally {
+    captcha.value?.reset()
     loading.value = false
   }
 }

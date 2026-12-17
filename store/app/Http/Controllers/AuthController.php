@@ -9,6 +9,7 @@ use App\Models\Address;
 use App\Services\AzureGraphMailService;
 use App\Support\FrontendUrl;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Hash;
@@ -247,15 +248,15 @@ class AuthController extends Controller
         return trim((string) config('services.recaptcha.site_key', '')) !== '';
     }
 
-    private function verifyRecaptcha(string $token, ?string $ipAddress): bool
+    private function verifyRecaptcha(string $token, ?string $ipAddress, bool $allowBypass = true): bool
     {
-        if ((bool) config('services.recaptcha.bypass', false)) {
+        if ($allowBypass && (bool) config('services.recaptcha.bypass', false)) {
             return true;
         }
 
         $secret = trim((string) config('services.recaptcha.secret_key', ''));
         if ($secret === '') {
-            Log::warning('Store registration reCAPTCHA secret is not configured.');
+            Log::warning('Store reCAPTCHA secret is not configured.');
             return false;
         }
 
@@ -274,16 +275,15 @@ class AuthController extends Controller
                 ->post('https://www.google.com/recaptcha/api/siteverify', $payload);
 
             if (!$response->ok()) {
+                Log::warning('Store reCAPTCHA service returned an error.', ['status' => $response->status()]);
                 return false;
             }
 
             $result = $response->json();
 
-            return (bool) ($result['success'] ?? false);
-        } catch (\Throwable $e) {
-            Log::warning('Store registration reCAPTCHA verification failed.', [
-                'error' => $e->getMessage(),
-            ]);
+            return ($result['success'] ?? false) === true;
+        } catch (ConnectionException $e) {
+            Log::warning('Store reCAPTCHA service is unavailable.');
 
             return false;
         }
@@ -396,7 +396,20 @@ class AuthController extends Controller
         $data = $request->validate([
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
+            'g-recaptcha-response' => ['required', 'string'],
+        ], [
+            'g-recaptcha-response.required' => 'Please verify that you are not a robot.',
         ]);
+
+        if (trim((string) config('services.recaptcha.site_key')) === '' || trim((string) config('services.recaptcha.secret_key')) === '') {
+            Log::error('Store login reCAPTCHA is not configured.');
+
+            return response()->json(['message' => 'Sign-in verification is temporarily unavailable. Please contact support.'], 503);
+        }
+
+        if (!$this->verifyRecaptcha(trim($data['g-recaptcha-response']), null, false)) {
+            return response()->json(['message' => 'reCAPTCHA verification failed. Please try again.'], 422);
+        }
 
         $user = User::where('email', $data['email'])->first();
 

@@ -95,7 +95,15 @@
                     @error('password')<small class="text-danger d-block mt-2">{{ $message }}</small>@enderror
                 </div>
 
-                <button type="submit" class="btn btn-auth"><i class="fas fa-sign-in-alt me-2"></i>Login</button>
+                @if (config('services.recaptcha.site_key'))
+                    <div class="form-group">
+                        <div class="g-recaptcha" data-sitekey="{{ config('services.recaptcha.site_key') }}"></div>
+                        @error('g-recaptcha-response')<small class="text-danger d-block mt-2">{{ $message }}</small>@enderror
+                    </div>
+                @else
+                    <div class="alert alert-danger">Sign-in verification is unavailable. Please contact support.</div>
+                @endif
+                <button type="submit" class="btn btn-auth" @if (!config('services.recaptcha.site_key')) disabled @endif><i class="fas fa-sign-in-alt me-2"></i>Login</button>
             </form>
 
             <div class="auth-footer">
@@ -105,5 +113,6 @@
     </main>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" integrity="sha384-geWF76RCwLtnZ8qwWowPQNguL3RmwHVBC9FhGdlKrxdiJJigb/j/68SIy3Te4Bkz" crossorigin="anonymous"></script>
+    <script src="https://www.google.com/recaptcha/api.js" async defer></script>
 </body>
 </html>
