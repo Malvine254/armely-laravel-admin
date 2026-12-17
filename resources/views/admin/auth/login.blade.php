@@ -23,6 +23,7 @@
         .auth-header { text-align: center; margin-bottom: 30px; }
         .auth-logo {
             display: block; width: 181px; height: 42px; margin: 0 auto 22px;
+            object-fit: contain;
         }
         .auth-header h1 { color: var(--ink); font-size: 24px; font-weight: 800; margin: 0 0 7px; letter-spacing: 0; }
         .auth-header p { color: var(--muted); font-size: 14px; margin: 0; font-weight: 500; }
@@ -55,7 +56,7 @@
     <main class="auth-container">
         <section class="auth-card">
             <div class="auth-header">
-                <img class="auth-logo" src="{{ asset('images/logo/admin-wordmark.svg') }}" alt="Armely">
+                <img class="auth-logo" src="{{ asset(now()->month === 12 ? 'images/logo/main-logo.png' : 'images/logo/admin-wordmark.svg') }}" alt="Armely">
                 <h1>Welcome back</h1>
                 <p>Sign in to manage website content</p>
             </div>
@@ -95,14 +96,7 @@
                     @error('password')<small class="text-danger d-block mt-2">{{ $message }}</small>@enderror
                 </div>
 
-                @if (config('services.recaptcha.site_key'))
-                    <div class="form-group">
-                        <div class="g-recaptcha" data-sitekey="{{ config('services.recaptcha.site_key') }}"></div>
-                        @error('g-recaptcha-response')<small class="text-danger d-block mt-2">{{ $message }}</small>@enderror
-                    </div>
-                @else
-                    <div class="alert alert-danger">Sign-in verification is unavailable. Please contact support.</div>
-                @endif
+                @include('admin.auth.partials.recaptcha')
                 <button type="submit" class="btn btn-auth" @if (!config('services.recaptcha.site_key')) disabled @endif><i class="fas fa-sign-in-alt me-2"></i>Login</button>
             </form>
 
@@ -113,6 +107,5 @@
     </main>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" integrity="sha384-geWF76RCwLtnZ8qwWowPQNguL3RmwHVBC9FhGdlKrxdiJJigb/j/68SIy3Te4Bkz" crossorigin="anonymous"></script>
-    <script src="https://www.google.com/recaptcha/api.js" async defer></script>
 </body>
 </html>

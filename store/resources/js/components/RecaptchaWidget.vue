@@ -1,7 +1,9 @@
 <template>
   <div class="space-y-2">
     <span class="block text-sm font-semibold text-slate-700">Google reCAPTCHA</span>
-    <div ref="container" class="min-h-[78px]"></div>
+    <div ref="viewport" class="recaptcha-viewport">
+      <div ref="container" class="recaptcha-widget"></div>
+    </div>
     <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
   </div>
 </template>
@@ -10,15 +12,27 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { API_BASE_URL } from '@/services/runtimeConfig'
 
-defineProps({ modelValue: { type: String, default: '' } })
+const props = defineProps({
+  modelValue: { type: String, default: '' },
+  siteKey: { type: String, default: '' },
+})
 const emit = defineEmits(['update:modelValue'])
+const viewport = ref(null)
 const container = ref(null)
 const error = ref('')
 let widgetId = null
 let active = true
 let script = null
 let timeout = null
+let resizeObserver = null
 const controller = new AbortController()
+
+const resizeRecaptcha = () => {
+  if (!viewport.value || !container.value) return
+  const scale = viewport.value.clientWidth / 304
+  container.value.style.transform = `scale(${scale})`
+  viewport.value.style.height = `${78 * scale}px`
+}
 
 const reset = () => {
   emit('update:modelValue', '')
@@ -31,7 +45,7 @@ defineExpose({ reset })
 
 const showError = () => {
   if (active) {
-    error.value = 'Sign-in verification is unavailable. Please refresh or contact support.'
+    error.value = 'Verification is unavailable. Please refresh or contact support.'
   }
 }
 
@@ -59,23 +73,39 @@ const render = (siteKey) => {
 let onScriptLoad = null
 
 onMounted(async () => {
+  resizeRecaptcha()
+  if (window.ResizeObserver) {
+    resizeObserver = new ResizeObserver(resizeRecaptcha)
+    resizeObserver.observe(viewport.value)
+  } else {
+    window.addEventListener('resize', resizeRecaptcha)
+  }
   try {
-    timeout = window.setTimeout(() => controller.abort(), 10000)
-    const response = await fetch(`${API_BASE_URL}/auth/registration-config`, {
-      headers: { Accept: 'application/json' },
-      signal: controller.signal,
-    })
-    if (!response.ok) throw new Error('Unable to load verification configuration')
-    const data = await response.json()
-    clearTimeout(timeout)
-    const siteKey = String(data?.data?.recaptcha_site_key || '').trim()
+    let siteKey = props.siteKey.trim()
+    if (!siteKey) {
+      timeout = window.setTimeout(() => controller.abort(), 10000)
+      const response = await fetch(`${API_BASE_URL}/auth/registration-config`, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      })
+      if (!response.ok) throw new Error('Unable to load verification configuration')
+      const data = await response.json()
+      clearTimeout(timeout)
+      siteKey = String(data?.data?.recaptcha_site_key || '').trim()
+    }
     if (!active) return
     if (!siteKey) {
       showError()
       return
     }
 
-    onScriptLoad = () => render(siteKey)
+    onScriptLoad = () => {
+      if (window.grecaptcha?.ready) {
+        window.grecaptcha.ready(() => render(siteKey))
+      } else {
+        render(siteKey)
+      }
+    }
     if (window.grecaptcha?.render) {
       onScriptLoad()
       return
@@ -99,9 +129,16 @@ onMounted(async () => {
 
 onUnmounted(() => {
   active = false
+  if (resizeObserver) resizeObserver.disconnect()
+  else window.removeEventListener('resize', resizeRecaptcha)
   controller.abort()
   clearTimeout(timeout)
   if (script && onScriptLoad) script.removeEventListener('load', onScriptLoad)
   if (script) script.removeEventListener('error', showError)
 })
 </script>
+
+<style scoped>
+.recaptcha-viewport { position: relative; width: 100%; min-width: 0; min-height: 78px; }
+.recaptcha-widget { position: absolute; top: 0; left: 0; width: 304px; transform-origin: top left; }
+</style>

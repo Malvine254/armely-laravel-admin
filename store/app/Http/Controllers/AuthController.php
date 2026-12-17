@@ -239,21 +239,8 @@ class AuthController extends Controller
         ]);
     }
 
-    private function shouldVerifyRecaptcha(): bool
+    private function verifyRecaptcha(string $token, ?string $ipAddress): bool
     {
-        if ((bool) config('services.recaptcha.bypass', false)) {
-            return false;
-        }
-
-        return trim((string) config('services.recaptcha.site_key', '')) !== '';
-    }
-
-    private function verifyRecaptcha(string $token, ?string $ipAddress, bool $allowBypass = true): bool
-    {
-        if ($allowBypass && (bool) config('services.recaptcha.bypass', false)) {
-            return true;
-        }
-
         $secret = trim((string) config('services.recaptcha.secret_key', ''));
         if ($secret === '') {
             Log::warning('Store reCAPTCHA secret is not configured.');
@@ -407,7 +394,7 @@ class AuthController extends Controller
             return response()->json(['message' => 'Sign-in verification is temporarily unavailable. Please contact support.'], 503);
         }
 
-        if (!$this->verifyRecaptcha(trim($data['g-recaptcha-response']), null, false)) {
+        if (!$this->verifyRecaptcha(trim($data['g-recaptcha-response']), null)) {
             return response()->json(['message' => 'reCAPTCHA verification failed. Please try again.'], 422);
         }
 

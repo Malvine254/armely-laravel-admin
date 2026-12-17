@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 
-class VerifyAdminLoginRecaptcha
+class VerifyAdminRecaptcha
 {
     public function handle(Request $request, Closure $next): Response
     {
@@ -22,9 +22,9 @@ class VerifyAdminLoginRecaptcha
         $siteKey = trim((string) config('services.recaptcha.site_key'));
         $secret = trim((string) config('services.recaptcha.secret_key'));
         if ($siteKey === '' || $secret === '') {
-            Log::error('Administrator login reCAPTCHA is not configured.');
+            Log::error('Administrator reCAPTCHA is not configured.');
 
-            return response('Sign-in verification is temporarily unavailable. Please contact support.', 503);
+            return response('Verification is temporarily unavailable. Please contact support.', 503);
         }
 
         try {
@@ -33,15 +33,15 @@ class VerifyAdminLoginRecaptcha
                 'response' => $request->input('g-recaptcha-response'),
             ]);
         } catch (ConnectionException $exception) {
-            Log::warning('Administrator login reCAPTCHA service is unavailable.');
+            Log::warning('Administrator reCAPTCHA service is unavailable.');
 
-            return response('Sign-in verification is temporarily unavailable. Please try again later.', 503);
+            return response('Verification is temporarily unavailable. Please try again later.', 503);
         }
 
         if (!$response->ok()) {
-            Log::warning('Administrator login reCAPTCHA service returned an error.', ['status' => $response->status()]);
+            Log::warning('Administrator reCAPTCHA service returned an error.', ['status' => $response->status()]);
 
-            return response('Sign-in verification is temporarily unavailable. Please try again later.', 503);
+            return response('Verification is temporarily unavailable. Please try again later.', 503);
         }
 
         if ($response->json('success') !== true) {

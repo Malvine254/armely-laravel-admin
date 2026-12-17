@@ -58,7 +58,7 @@
             <router-link :to="{ name: 'forgot-password' }" class="text-sm font-medium" style="color: #2f5597;">Forgot password?</router-link>
           </div>
 
-          <LoginRecaptcha ref="captcha" v-model="captchaToken" />
+          <RecaptchaWidget ref="captcha" v-model="captchaToken" />
 
           <!-- Submit Button -->
           <button
@@ -99,7 +99,7 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/authStore'
 import { normalizeLocalAssetUrl } from '@/services/runtimeConfig'
-import LoginRecaptcha from '@/components/LoginRecaptcha.vue'
+import RecaptchaWidget from '@/components/RecaptchaWidget.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()

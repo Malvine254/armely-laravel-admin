@@ -79,14 +79,9 @@
             </div>
           </div>
 
-          <div v-if="recaptchaSiteKey" class="space-y-2">
-            <label class="block text-sm font-semibold text-slate-700">Google reCAPTCHA</label>
-            <div id="register-recaptcha" class="min-h-[78px]"></div>
-            <p v-if="recaptchaError" class="text-xs text-red-600">{{ recaptchaError }}</p>
+          <div class="w-full max-w-[304px]">
+            <RecaptchaWidget ref="captcha" v-model="recaptchaToken" :site-key="recaptchaSiteKey" />
           </div>
-          <p v-else class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-            reCAPTCHA is still loading. If it does not appear, refresh this page.
-          </p>
 
           <label class="flex items-start">
             <input v-model="termsAccepted" type="checkbox" class="w-4 h-4 rounded mt-1" style="accent-color: #2F5597;">
@@ -118,9 +113,10 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { API_BASE_URL, normalizeLocalAssetUrl } from '@/services/runtimeConfig'
+import { normalizeLocalAssetUrl } from '@/services/runtimeConfig'
+import RecaptchaWidget from '@/components/RecaptchaWidget.vue'
 import { useAuthStore } from '../../stores/authStore'
 import { useToastStore } from '../../stores/toastStore'
 
@@ -135,101 +131,9 @@ const password = ref('')
 const confirmPassword = ref('')
 const loading = ref(false)
 const termsAccepted = ref(false)
-const recaptchaSiteKey = ref((import.meta.env.VITE_RECAPTCHA_SITE_KEY || '').trim())
+const captcha = ref(null)
+const recaptchaSiteKey = (import.meta.env.VITE_RECAPTCHA_SITE_KEY || '').trim()
 const recaptchaToken = ref('')
-const recaptchaError = ref('')
-
-let recaptchaWidgetId = null
-
-const resetRecaptcha = () => {
-  if (typeof window === 'undefined' || !window.grecaptcha || recaptchaWidgetId === null) {
-    recaptchaToken.value = ''
-    return
-  }
-
-  window.grecaptcha.reset(recaptchaWidgetId)
-  recaptchaToken.value = ''
-}
-
-const renderRecaptcha = () => {
-  if (!recaptchaSiteKey.value || typeof window === 'undefined' || !window.grecaptcha?.render) {
-    return
-  }
-
-  if (recaptchaWidgetId !== null) {
-    return
-  }
-
-  const container = document.getElementById('register-recaptcha')
-  if (!container) {
-    return
-  }
-
-  recaptchaWidgetId = window.grecaptcha.render(container, {
-    sitekey: recaptchaSiteKey.value,
-    callback: (token) => {
-      recaptchaToken.value = token || ''
-      recaptchaError.value = ''
-    },
-    'expired-callback': () => {
-      recaptchaToken.value = ''
-    },
-  })
-}
-
-const ensureRecaptchaScript = () => {
-  if (!recaptchaSiteKey.value || typeof window === 'undefined') {
-    return
-  }
-
-  if (window.grecaptcha?.render) {
-    renderRecaptcha()
-    return
-  }
-
-  window.onStoreRegisterRecaptchaLoad = () => {
-    renderRecaptcha()
-  }
-
-  const existing = document.getElementById('store-register-recaptcha-script')
-  if (existing) {
-    existing.addEventListener('load', renderRecaptcha, { once: true })
-    return
-  }
-
-  const script = document.createElement('script')
-  script.id = 'store-register-recaptcha-script'
-  script.src = 'https://www.google.com/recaptcha/api.js?onload=onStoreRegisterRecaptchaLoad&render=explicit'
-  script.async = true
-  script.defer = true
-  document.head.appendChild(script)
-}
-
-const loadRecaptchaSiteKey = async () => {
-  if (recaptchaSiteKey.value) {
-    return
-  }
-
-  try {
-    const response = await fetch(`${API_BASE_URL}/auth/registration-config`, {
-      headers: {
-        Accept: 'application/json',
-      },
-    })
-
-    if (!response.ok) {
-      return
-    }
-
-    const data = await response.json()
-    const remoteKey = String(data?.data?.recaptcha_site_key || '').trim()
-    if (remoteKey) {
-      recaptchaSiteKey.value = remoteKey
-    }
-  } catch (_) {
-    // Keep silent and allow standard registration validation to continue.
-  }
-}
 
 const isValidEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value || '')
 
@@ -294,7 +198,6 @@ const canSubmit = computed(() => {
     && isStrongPassword(password.value)
     && passwordChecks.value.matchesConfirm
     && termsAccepted.value
-    && !!recaptchaSiteKey.value
     && !!recaptchaToken.value
 })
 
@@ -337,14 +240,7 @@ const handleRegister = async () => {
     return
   }
 
-  if (!recaptchaSiteKey.value) {
-    recaptchaError.value = 'reCAPTCHA is required and still loading. Please refresh this page.'
-    toastStore.addToast('reCAPTCHA is required and still loading. Please refresh this page.', 'warning')
-    return
-  }
-
   if (!recaptchaToken.value) {
-    recaptchaError.value = 'Please complete reCAPTCHA verification.'
     toastStore.addToast('Please complete reCAPTCHA verification', 'warning')
     return
   }
@@ -366,29 +262,15 @@ const handleRegister = async () => {
       toastStore.addToast(result.message || 'Registration successful. Please check your email to activate your account.', 'success')
       router.push({ name: 'login', query: { email: email.value } })
     } else {
-      if (recaptchaSiteKey.value) {
-        resetRecaptcha()
-      }
+      captcha.value?.reset()
       toastStore.addToast(result.message || 'Registration failed', 'warning')
     }
   } catch (error) {
-    if (recaptchaSiteKey.value) {
-      resetRecaptcha()
-    }
+    captcha.value?.reset()
     toastStore.addToast(error.response?.data?.message || 'Registration failed', 'warning')
   } finally {
     loading.value = false
   }
 }
 
-onMounted(async () => {
-  await loadRecaptchaSiteKey()
-  ensureRecaptchaScript()
-})
-
-onUnmounted(() => {
-  if (typeof window !== 'undefined' && window.onStoreRegisterRecaptchaLoad) {
-    delete window.onStoreRegisterRecaptchaLoad
-  }
-})
 </script>

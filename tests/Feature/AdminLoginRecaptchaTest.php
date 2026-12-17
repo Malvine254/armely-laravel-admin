@@ -28,6 +28,24 @@ class AdminLoginRecaptchaTest extends TestCase
             ->assertSee('class="g-recaptcha" data-sitekey="test-site-key"', false);
     }
 
+    public function test_login_logo_changes_only_during_december(): void
+    {
+        foreach ([
+            ['2026-11-30 23:59:59', 'admin-wordmark.svg'],
+            ['2026-12-01 00:00:00', 'main-logo.png'],
+            ['2026-12-31 23:59:59', 'main-logo.png'],
+            ['2027-01-01 00:00:00', 'admin-wordmark.svg'],
+        ] as [$date, $logo]) {
+            $this->travelTo(\Illuminate\Support\Carbon::parse($date, config('app.timezone')));
+            $this->get(route('admin.login'))->assertOk()
+                ->assertSee('src="'.asset('images/logo/'.$logo).'"', false);
+            $this->get(route('admin.reset'))->assertOk()
+                ->assertSee('src="'.asset('images/logo/'.$logo).'"', false)
+                ->assertSee('action="'.route('admin.reset.post').'"', false);
+        }
+        $this->travelBack();
+    }
+
     public function test_missing_or_rejected_challenge_cannot_authenticate_or_lock_the_account(): void
     {
         Http::fake(['www.google.com/recaptcha/api/siteverify' => Http::response(['success' => false])]);
@@ -68,5 +86,23 @@ class AdminLoginRecaptchaTest extends TestCase
         config(['services.recaptcha.secret_key' => 'test-secret']);
         $this->post(route('admin.login.post'), $payload)->assertStatus(503);
         $this->assertGuest('admin');
+    }
+
+    public function test_password_reset_request_requires_a_verified_challenge(): void
+    {
+        Http::fake(['www.google.com/recaptcha/api/siteverify' => Http::sequence()
+            ->push(['success' => false])
+            ->push(['success' => true])]);
+        $payload = ['email' => 'not-an-email'];
+
+        $this->get(route('admin.reset'))->assertOk()
+            ->assertSee('class="g-recaptcha" data-sitekey="test-site-key"', false);
+        $this->post(route('admin.reset.post'), $payload)->assertSessionHasErrors('g-recaptcha-response');
+        $this->post(route('admin.reset.post'), $payload + ['g-recaptcha-response' => 'invalid-token'])
+            ->assertSessionHasErrors('captcha');
+        $this->post(route('admin.reset.post'), $payload + ['g-recaptcha-response' => 'valid-token'])
+            ->assertSessionHasErrors('email');
+        Http::assertSentCount(2);
+        $this->assertDatabaseCount('password_reset_tokens', 0);
     }
 }

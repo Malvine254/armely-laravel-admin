@@ -80,7 +80,7 @@
             <router-link to="/forgot-password" class="text-sm font-medium" style="color: #2F5597;">Forgot password?</router-link>
           </div>
 
-          <LoginRecaptcha ref="captcha" v-model="captchaToken" />
+          <RecaptchaWidget ref="captcha" v-model="captchaToken" />
 
           <button type="submit" :disabled="loading || !isFormValid || !captchaToken" class="w-full px-6 py-3 text-white font-semibold rounded-lg transition transform hover:scale-105 active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed disabled:transform-none flex items-center justify-center gap-2" style="background: linear-gradient(90deg, #2F5597, #1f4788);">
             <svg v-if="loading" class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
@@ -125,7 +125,7 @@ import { normalizeLocalAssetUrl } from '@/services/runtimeConfig'
 import { useAuthStore } from '../../stores/authStore'
 import { useCartStore } from '../../stores/cartStore'
 import { useToastStore } from '../../stores/toastStore'
-import LoginRecaptcha from '@/components/LoginRecaptcha.vue'
+import RecaptchaWidget from '@/components/RecaptchaWidget.vue'
 
 const router = useRouter()
 const route = useRoute()

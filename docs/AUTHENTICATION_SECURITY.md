@@ -12,13 +12,13 @@ expire after 60 seconds; behavior under slow or concurrent production requests
 has not been validated. Verify trusted-proxy settings for the actual ingress;
 do not trust client-supplied forwarding headers.
 
-The main-site administrator login and both store login screens require Google
-reCAPTCHA on every attempt. Each application needs its own configured
+The main-site administrator login and forgot-password forms, both store login
+screens, and store registration require Google reCAPTCHA. Each application needs its own configured
 `CAPTURE_SITE_KEY` and `CAPTURE_SERVER_SIDE_KEY` (or the same pair if it is
 authorized for both domains). Verification fails closed if configuration or
-the provider is unavailable; `RECAPTCHA_BYPASS` does not bypass login checks.
+the provider is unavailable; `RECAPTCHA_BYPASS` does not bypass these checks.
 Configure and test the keys before deploying, then rebuild and deploy the store
-frontend assets. The store registration bypass retains its existing behavior.
+frontend assets.
 
 The account lockout can still be triggered by an attacker who completes
 challenges and knows an email address. There is no adaptive challenge or

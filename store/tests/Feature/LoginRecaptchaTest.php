@@ -114,4 +114,29 @@ class LoginRecaptchaTest extends TestCase
         $this->postJson('/api/v1/auth/login', $payload)->assertUnprocessable();
         $this->assertDatabaseCount('personal_access_tokens', 0);
     }
+
+    public function test_registration_rejects_missing_or_invalid_challenges_even_with_bypass_enabled(): void
+    {
+        $this->mock(\Illuminate\Contracts\Validation\UncompromisedVerifier::class,
+            fn ($mock) => $mock->shouldReceive('verify')->andReturn(true));
+        Http::fake(['www.google.com/recaptcha/api/siteverify' => Http::sequence()
+            ->push(['success' => false])
+            ->push(['success' => true])]);
+        $payload = [
+            'company_name' => 'New Company',
+            'full_name' => 'New User',
+            'email' => 'new@gmail.com',
+            'password' => 'Test-password-123!',
+            'password_confirmation' => 'Test-password-123!',
+            'terms_accepted' => true,
+        ];
+
+        $this->postJson('/api/v1/auth/register', $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('g-recaptcha-response');
+        $this->postJson('/api/v1/auth/register', $payload + ['g-recaptcha-response' => 'invalid-token'])
+            ->assertUnprocessable()->assertJsonPath('errors.captcha.0', 'reCAPTCHA verification failed. Please try again.');
+        $this->postJson('/api/v1/auth/register', $payload + ['g-recaptcha-response' => 'valid-token'])
+            ->assertUnprocessable()->assertJsonPath('message', 'Please use your company email address');
+        $this->assertDatabaseCount('users', 1);
+    }
 }

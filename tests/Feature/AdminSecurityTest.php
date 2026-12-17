@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Middleware\LogActivity;
-use App\Http\Middleware\VerifyAdminLoginRecaptcha;
+use App\Http\Middleware\VerifyAdminRecaptcha;
 use App\Models\Admin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -64,7 +64,7 @@ class AdminSecurityTest extends TestCase
     public function test_failed_login_limit_is_shared_across_ips_and_expires(): void
     {
         $this->withoutMiddleware(LogActivity::class);
-        $this->withoutMiddleware(VerifyAdminLoginRecaptcha::class);
+        $this->withoutMiddleware(VerifyAdminRecaptcha::class);
         $this->freezeTime();
 
         for ($attempt = 1; $attempt <= 5; $attempt++) {
@@ -86,7 +86,7 @@ class AdminSecurityTest extends TestCase
     public function test_successful_login_clears_account_failures_but_not_ip_attempts(): void
     {
         $this->withoutMiddleware(LogActivity::class);
-        $this->withoutMiddleware(VerifyAdminLoginRecaptcha::class);
+        $this->withoutMiddleware(VerifyAdminRecaptcha::class);
         $admin = Admin::firstOrFail();
         $admin->update(['status' => 'active', 'password' => Hash::make('test-password')]);
         $credentials = ['email' => $admin->email, 'password' => 'wrong'];
@@ -104,7 +104,7 @@ class AdminSecurityTest extends TestCase
     public function test_inactive_admin_is_not_signed_in(): void
     {
         $this->withoutMiddleware(LogActivity::class);
-        $this->withoutMiddleware(VerifyAdminLoginRecaptcha::class);
+        $this->withoutMiddleware(VerifyAdminRecaptcha::class);
         $admin = Admin::firstOrFail();
         $admin->update(['status' => 'inactive', 'password' => Hash::make('test-password')]);
 
@@ -116,6 +116,7 @@ class AdminSecurityTest extends TestCase
     public function test_reset_requests_have_an_account_limit(): void
     {
         $this->withoutMiddleware(LogActivity::class);
+        $this->withoutMiddleware(VerifyAdminRecaptcha::class);
 
         for ($attempt = 0; $attempt < 3; $attempt++) {
             $this->post(route('admin.reset.post'), ['email' => 'invalid'])->assertSessionHasErrors('email');
@@ -129,7 +130,7 @@ class AdminSecurityTest extends TestCase
     public function test_ip_limit_applies_across_different_accounts(): void
     {
         $this->withoutMiddleware(LogActivity::class);
-        $this->withoutMiddleware(VerifyAdminLoginRecaptcha::class);
+        $this->withoutMiddleware(VerifyAdminRecaptcha::class);
         config(['admin_security.login.ip_attempts' => 2]);
 
         foreach (['first@example.test', 'second@example.test'] as $email) {

@@ -725,10 +725,13 @@ Route::prefix('admin')->group(function () {
     Route::get('/login', [AuthController::class, 'showLogin'])->name('admin.login');
     Route::post('/login', [AuthController::class, 'login'])->middleware([
         \App\Http\Middleware\ThrottleAdminAuthentication::class.':login',
-        \App\Http\Middleware\VerifyAdminLoginRecaptcha::class,
+        \App\Http\Middleware\VerifyAdminRecaptcha::class,
     ])->name('admin.login.post');
     Route::get('/forgot-password', [AuthController::class, 'showReset'])->name('admin.reset');
-    Route::post('/forgot-password', [AuthController::class, 'sendResetLink'])->middleware(\App\Http\Middleware\ThrottleAdminAuthentication::class.':reset')->name('admin.reset.post');
+    Route::post('/forgot-password', [AuthController::class, 'sendResetLink'])->middleware([
+        \App\Http\Middleware\ThrottleAdminAuthentication::class.':reset',
+        \App\Http\Middleware\VerifyAdminRecaptcha::class,
+    ])->name('admin.reset.post');
     Route::get('/reset-password/{token}', [AuthController::class, 'showResetForm'])->name('admin.password.reset');
     Route::post('/reset-password', [AuthController::class, 'resetPassword'])->name('admin.password.update');
 });
