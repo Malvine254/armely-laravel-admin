@@ -267,10 +267,17 @@ class AzureOpenAiClient
         return 'mela:aoai-profile:' . md5(($this->config['endpoint'] ?? '') . '|' . $deployment);
     }
 
-    // Foundry endpoints ending in /openai/v1 take the deployment as `model` and need no api-version.
+    private function endpointBase(): string
+    {
+        $endpoint = rtrim((string) $this->config['endpoint'], '/');
+
+        return preg_replace('#/openai/v1/responses$#', '/openai/v1', $endpoint);
+    }
+
+    // Foundry v1 endpoints take the deployment as `model` and need no api-version.
     private function usesV1Api(): bool
     {
-        return (bool) preg_match('#/openai/v1/?$#', (string) $this->config['endpoint']);
+        return (bool) preg_match('#/openai/v1$#', $this->endpointBase());
     }
 
     private function withModel(array $payload, string $deployment): array
@@ -281,7 +288,7 @@ class AzureOpenAiClient
     private function operationUrl(string $deployment, string $operation): string
     {
         if ($this->usesV1Api()) {
-            return rtrim((string) $this->config['endpoint'], '/') . '/' . $operation;
+            return $this->endpointBase() . '/' . $operation;
         }
 
         return sprintf(

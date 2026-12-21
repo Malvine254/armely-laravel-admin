@@ -322,6 +322,20 @@ class MelaAssistantTest extends TestCase
         $this->assertContains('AZURE_OPENAI_API_KEY', app(AzureOpenAiClient::class)->missingConfiguration());
     }
 
+    public function test_foundry_responses_endpoint_uses_v1_chat_and_embeddings_urls(): void
+    {
+        config(['mela.azure_openai.endpoint' => 'https://example.services.ai.azure.com/openai/v1/responses/']);
+        $client = app(AzureOpenAiClient::class);
+
+        $client->chat([['role' => 'user', 'content' => 'Hello']]);
+        $client->embed(['Hello']);
+
+        Http::assertSent(fn (Request $request) => $request->url() === 'https://example.services.ai.azure.com/openai/v1/chat/completions'
+            && $request['model'] === 'chat');
+        Http::assertSent(fn (Request $request) => $request->url() === 'https://example.services.ai.azure.com/openai/v1/embeddings'
+            && $request['model'] === 'embed');
+    }
+
     public function test_extractor_drops_navigation_and_chunks_by_heading(): void
     {
         $html = '<html><head><title>Fractional DBA | Armely</title></head><body>'

@@ -15,6 +15,7 @@ class SecurityHeadersTest extends TestCase
         $this->assertNotNull($policy);
         $this->assertStringContainsString("object-src 'none'", $policy);
         $this->assertStringContainsString("frame-ancestors 'self'", $policy);
+        $this->assertMatchesRegularExpression("/(?:^|; )script-src [^;]*\\bwww\\.gstatic\\.com(?: |;|$)/", $policy);
         $this->assertStringNotContainsString("'unsafe-eval'", $policy);
         $this->assertFalse($response->headers->has('Content-Security-Policy'));
     }

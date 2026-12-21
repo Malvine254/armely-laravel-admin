@@ -136,6 +136,8 @@ AZURE_TENANT_ID / AZURE_CLIENT_ID / AZURE_CLIENT_SECRET / MAIL_FROM_ADDRESS   # 
 
 Optional overrides are listed in `.env.example` under `MELA_*`. If required configuration is missing, the chat API returns 503 with a fallback contact message and logs `CONFIGURATION_MISSING`. `php artisan mela:check` lists exactly what is missing.
 
+Foundry endpoints copied with a trailing `/openai/v1/responses` are also accepted; Mela uses the v1 base for chat completions and embeddings. If Azure returns 404, check the endpoint and the actual deployment name (including any `MELA_CHAT_DEPLOYMENT` override), then clear cached configuration.
+
 ## Operations
 
 ```

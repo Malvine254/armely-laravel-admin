@@ -25,6 +25,7 @@ class SecurityHeaders
                 . "cdnjs.cloudflare.com "
                 . "stackpath.bootstrapcdn.com "
                 . "www.google.com "
+                . "www.gstatic.com "
                 . "www.googletagmanager.com "
                 . "www.recaptcha.net "
                 . "copilotstudio.microsoft.com "
