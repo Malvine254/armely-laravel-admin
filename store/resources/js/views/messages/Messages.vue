@@ -1568,7 +1568,17 @@ const sendChatMessage = async (prefilled = null) => {
       })
     })
 
-    if (!response.ok) throw new Error('Mela AI chat request failed')
+    if (!response.ok) {
+      const message = {
+        401: 'Your session has expired. Please sign in again.',
+        403: 'You do not have permission to use this chat. Please contact support.',
+        404: 'The chat endpoint could not be found. Please contact support.',
+        422: 'Your message could not be sent. Please check your message and attachments.',
+        429: 'Too many chat requests. Please wait a minute and try again.',
+        504: 'Mela AI took too long to respond. Please try again in a moment.',
+      }[response.status] || 'Mela AI is temporarily unavailable. Please try again in a moment.'
+      throw new Error(`${message} (HTTP ${response.status})`)
+    }
 
     const payload = await response.json()
     const assistantPayload = payload?.data || {}
@@ -1647,15 +1657,20 @@ const sendChatMessage = async (prefilled = null) => {
     await refreshChatMessages()
   } catch (error) {
     console.error('Error sending chat message:', error)
+    const message = error instanceof TypeError
+      ? 'Could not reach Mela AI. Check your connection and try again.'
+      : error instanceof Error
+        ? error.message
+        : 'I could not process that right now. Please try again in a moment.'
     chatMessages.value.push({
       id: `assistant-error-${Date.now()}`,
       role: 'assistant',
-      text: 'I could not process that right now. Please try again in a moment.',
+      text: message,
       createdAt: new Date().toISOString(),
       actions: [],
       productSuggestions: []
     })
-    toastStore.addToast('Mela AI is temporarily unavailable', 'error')
+    toastStore.addToast(message, 'error')
     await scrollChatToBottom()
   } finally {
     sendingChat.value = false

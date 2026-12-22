@@ -23,7 +23,8 @@ class AzureOpenAiChatService
 
     public function __construct()
     {
-        $this->endpoint   = rtrim((string) config('services.azure_openai.endpoint'), '/');
+        $endpoint = rtrim(trim((string) config('services.azure_openai.endpoint')), '/');
+        $this->endpoint = preg_replace('#/openai/v1/responses$#', '/openai/v1', $endpoint);
         $this->apiKey     = (string) config('services.azure_openai.api_key');
         $this->deployment = (string) config('services.azure_openai.deployment');
         $this->apiVersion = (string) config('services.azure_openai.api_version', '2024-10-21');
@@ -495,9 +496,13 @@ class AzureOpenAiChatService
      */
     private function postChatCompletion(array $payload, int $timeout, string $label): ?array
     {
+        if ($this->usesV1Api()) {
+            $payload = ['model' => $this->deployment] + $payload;
+        }
+
         $payload = $this->applyParameterProfile($payload);
 
-        for ($attempt = 0; $attempt < 3; $attempt++) {
+        for ($attempt = 0; $attempt < 4; $attempt++) {
             try {
                 $response = Http::timeout($timeout)
                     ->withHeaders([
@@ -516,7 +521,7 @@ class AzureOpenAiChatService
                 return (array) $response->json();
             }
 
-            $adjusted = $response->status() === 400
+            $adjusted = $response->status() === 400 && $attempt < 3
                 ? $this->retryWithoutUnsupportedParameter($payload, $response->json())
                 : null;
 
@@ -542,6 +547,16 @@ class AzureOpenAiChatService
         $code = (string) data_get($error, 'error.code', '');
         $message = (string) data_get($error, 'error.message', '');
 
+        if ($param === 'reasoning_effort'
+            && ($payload['reasoning_effort'] ?? null) !== 'none'
+            && str_contains(strtolower($message), "'none'")
+        ) {
+            $payload['reasoning_effort'] = 'none';
+            $this->rememberParameterProfile(['reasoning_none' => true]);
+
+            return $payload;
+        }
+
         if ($param === '' || !array_key_exists($param, $payload)) {
             return null;
         }
@@ -556,13 +571,13 @@ class AzureOpenAiChatService
         if ($param === 'max_tokens' && str_contains($message, 'max_completion_tokens')) {
             $payload['max_completion_tokens'] = $payload['max_tokens'];
             unset($payload['max_tokens']);
-            $this->rememberParameterProfile('max_completion_tokens', true);
+            $this->rememberParameterProfile(['renames_max_tokens' => true]);
 
             return $payload;
         }
 
         unset($payload[$param]);
-        $this->rememberParameterProfile($param, false);
+        $this->rememberParameterProfile(['unsupported' => [$param]]);
 
         return $payload;
     }
@@ -570,6 +585,10 @@ class AzureOpenAiChatService
     private function applyParameterProfile(array $payload): array
     {
         $profile = (array) Cache::get($this->parameterProfileKey(), []);
+
+        if (!empty($profile['reasoning_none'])) {
+            $payload['reasoning_effort'] = 'none';
+        }
 
         if (!empty($profile['renames_max_tokens']) && isset($payload['max_tokens'])) {
             $payload['max_completion_tokens'] = $payload['max_tokens'];
@@ -583,20 +602,18 @@ class AzureOpenAiChatService
         return $payload;
     }
 
-    private function rememberParameterProfile(string $param, bool $isMaxTokensRename): void
+    private function rememberParameterProfile(array $changes): void
     {
         $profile = (array) Cache::get($this->parameterProfileKey(), []);
 
-        if ($isMaxTokensRename) {
-            $profile['renames_max_tokens'] = true;
-        } else {
-            $profile['unsupported'] = array_values(array_unique([
+        if (isset($changes['unsupported'])) {
+            $changes['unsupported'] = array_values(array_unique([
                 ...(array) ($profile['unsupported'] ?? []),
-                $param,
+                ...$changes['unsupported'],
             ]));
         }
 
-        Cache::put($this->parameterProfileKey(), $profile, now()->addDay());
+        Cache::put($this->parameterProfileKey(), array_replace($profile, $changes), now()->addDay());
     }
 
     private function parameterProfileKey(): string
@@ -606,12 +623,21 @@ class AzureOpenAiChatService
 
     private function chatCompletionsUrl(): string
     {
+        if ($this->usesV1Api()) {
+            return $this->endpoint . '/chat/completions';
+        }
+
         return sprintf(
             '%s/openai/deployments/%s/chat/completions?api-version=%s',
             $this->endpoint,
             rawurlencode($this->deployment),
             rawurlencode($this->apiVersion)
         );
+    }
+
+    private function usesV1Api(): bool
+    {
+        return str_ends_with($this->endpoint, '/openai/v1');
     }
 
     /**

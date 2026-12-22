@@ -7,6 +7,31 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## Mela AI chat configuration
+
+The store is a separate Laravel application and reads its own `.env` and
+configuration cache. Configure `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`,
+and `AZURE_OPENAI_DEPLOYMENT` there, not only in the main website.
+
+The endpoint accepts an Azure resource root, a Foundry `/openai/v1` base, or a
+Foundry `/openai/v1/responses` URL. The latter is normalized to the v1 base:
+store chat uses `/openai/v1/chat/completions` with the deployment in `model`,
+not the Responses API. Resource-root endpoints retain deployment-based URLs
+and `AZURE_OPENAI_API_VERSION`. Rejected token, temperature, and tool-reasoning
+parameters are adapted and cached per deployment for one day.
+
+After deploying the backend, run `php artisan config:clear` **from `store`**
+(or rebuild that application's configuration cache using your deployment
+process). Run `npm run build` there and deploy the generated assets and manifest
+for the updated browser error messages. Restart any long-running workers using
+this service.
+
+An HTTP failure now includes its status in the chat error message. A successful
+fallback still displays the limited-response warning; inspect the store's
+`storage/logs/laravel*.log` for `Azure OpenAI agent` or `Mela AI tool agent failed`.
+Old messages retain their saved degraded status; send a new message to check
+the restored service.
+
 ## Catalog-wide AI descriptions and missing images
 
 Store admin **All Products** has separate **Fill Missing Descriptions** and

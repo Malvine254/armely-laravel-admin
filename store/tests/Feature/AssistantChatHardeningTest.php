@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class AssistantChatHardeningTest extends TestCase
@@ -799,6 +800,61 @@ class AssistantChatHardeningTest extends TestCase
         ));
     }
 
+    #[DataProvider('azureChatEndpoints')]
+    public function test_agent_uses_the_correct_chat_endpoint(string $endpoint, string $expectedUrl, bool $usesModel): void
+    {
+        config()->set('services.azure_openai', [
+            'endpoint' => $endpoint,
+            'api_key' => 'test-key',
+            'deployment' => 'test-deployment',
+            'api_version' => '2024-10-21',
+        ]);
+
+        Http::preventStrayRequests();
+        Http::fake([
+            $expectedUrl => Http::response([
+                'choices' => [['message' => ['content' => 'Hello from the live agent.']]],
+            ]),
+        ]);
+
+        $user = $this->createCustomer('Endpoint User', 'endpoint@example.com');
+
+        $response = $this->actingAs($user, 'sanctum')->postJson('/api/v1/messages/assistant/chat', [
+            'message' => 'Hi',
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('data.source', 'tool_agent')
+            ->assertJsonPath('data.degraded', false)
+            ->assertJsonPath('data.reply', 'Hello from the live agent.');
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request->url() === $expectedUrl
+            && $request->hasHeader('api-key', 'test-key')
+            && ($usesModel
+                ? $request['model'] === 'test-deployment'
+                : !array_key_exists('model', $request->data()))
+            && !empty($request['tools']));
+
+        $history = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/v1/messages/chats/' . $response->json('data.chat_session.id'));
+        $history->assertOk();
+        $this->assertFalse(collect($history->json('data.messages'))->last()['degraded']);
+    }
+
+    public static function azureChatEndpoints(): array
+    {
+        $host = 'https://example.openai.azure.com';
+        $v1Url = $host . '/openai/v1/chat/completions';
+
+        return [
+            'legacy resource' => [$host, $host . '/openai/deployments/test-deployment/chat/completions?api-version=2024-10-21', false],
+            'Foundry v1 base' => [$host . '/openai/v1', $v1Url, true],
+            'Foundry responses URL' => [$host . '/openai/v1/responses', $v1Url, true],
+            'Foundry responses URL with whitespace and trailing slash' => [' ' . $host . '/openai/v1/responses/ ', $v1Url, true],
+        ];
+    }
+
     public function test_agent_negotiates_parameters_a_deployment_rejects(): void
     {
         config()->set('services.azure_openai.endpoint', 'https://example.openai.azure.com');
@@ -831,6 +887,16 @@ class AssistantChatHardeningTest extends TestCase
                 ], 400);
             }
 
+            if (($payload['reasoning_effort'] ?? null) !== 'none') {
+                return Http::response([
+                    'error' => [
+                        'message' => "Function tools are supported only when 'reasoning_effort' is 'none'.",
+                        'code' => 'unsupported_value',
+                        'param' => 'reasoning_effort',
+                    ],
+                ], 400);
+            }
+
             return Http::response([
                 'choices' => [['message' => ['content' => 'All set — what would you like to look at?']]],
             ]);
@@ -851,13 +917,15 @@ class AssistantChatHardeningTest extends TestCase
         $this->assertArrayNotHasKey('max_tokens', $accepted);
         $this->assertArrayNotHasKey('temperature', $accepted);
         $this->assertSame(700, $accepted['max_completion_tokens']);
+        $this->assertSame('none', $accepted['reasoning_effort']);
+        $this->assertCount(4, $payloads);
 
         // The learned shape is reused, so later turns cost no extra round trips.
         $payloads = [];
         $this->actingAs($user, 'sanctum')->postJson('/api/v1/messages/assistant/chat', [
             'message' => 'Thanks',
             'chat_session_id' => (int) $response->json('data.chat_session.id'),
-        ])->assertOk();
+        ])->assertOk()->assertJsonPath('data.source', 'tool_agent')->assertJsonPath('data.degraded', false);
         $this->assertCount(1, $payloads);
     }
 
