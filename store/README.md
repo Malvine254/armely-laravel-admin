@@ -32,6 +32,66 @@ fallback still displays the limited-response warning; inspect the store's
 Old messages retain their saved degraded status; send a new message to check
 the restored service.
 
+### Conversation memory and customer queries
+
+The tool agent can save a validated task checkpoint with
+`update_conversation_context`: current task/category/brand and device/accessory
+intent, per-unit or total budget, quantity, required specifications, exclusions, selected product IDs,
+open questions and a rolling summary. Explicit corrections replace previous
+values; `reset_task` clears obsolete requirements for an unrelated task.
+The agent is instructed to update the checkpoint when these details change.
+Checkpoints are stored in the originating user's existing chat-message
+`metadata.conversation_memory`, so they survive reloads and a later model failure.
+No database migration or new external memory service is required.
+
+Each request includes the latest saved checkpoint and up to 20 complete recent
+messages, without the previous 1,200-character truncation. For details outside
+that window, `read_conversation_history` searches or pages backwards through the
+same chat only. Separate product lists retain their display order and source
+message ID, so ordinal references do not use a merged list. Multi-item requested
+cart changes retain all item references; an ambiguous quantity change is rejected
+instead of choosing the first item. The browser's current cart remains authoritative.
+
+`search_catalog` inherits saved requirements and cannot silently relax the saved
+brand, category, budget, required specifications or exclusions. Update the context
+first when the customer changes them. Total budgets require a known quantity and
+are converted to a conservative per-unit ceiling.
+
+The model chooses concise search terms, alternative queries and pagination from
+the customer's intent; no product-family-specific response is used. Supplier
+categories are ranking hints rather than brittle literal taxonomy matches.
+Candidate pages include relevance diagnostics and a continuation offset, with
+no fixed first-120-products ceiling. Accessory hints assist the model's relevance
+checks; they are not hard classifications that hide legitimate devices merely
+because a product name contains an ambiguous keyword.
+`search_catalog` and `get_product` provide inspection evidence, not automatic
+recommendation cards. The model must call `present_products` with relevant
+inspected IDs in its chosen display order. Presentation rechecks current saved
+prices, availability and the original search constraints, and refuses stale
+selections after the remembered requirements change. Empty or irrelevant results
+should trigger another model-chosen search, not a request for the customer to
+supply an obvious keyword or a catalogue-wide no-stock claim.
+
+`get_product` reads current saved-catalogue details by product ID or SKU for
+comparisons and follow-ups;
+historical prices are not fresh evidence. Missing fields are unknown, and an
+AI-generated description is not independent specification verification.
+Saved catalogue data is not a real-time supplier availability guarantee.
+
+Orders, linked quotes and invoices remain restricted to the signed-in customer.
+Their tools support `limit` and `offset`, return the full matching count and
+`next_offset`, and distinguish a displayed page from the full result set.
+Invoice outstanding totals cover all matching records, not just displayed rows.
+Cart/quote preparation uses the existing supported cart actions; it does not
+submit an order, charge a card or execute arbitrary SQL.
+
+Memory is per conversation, not shared between customers or automatically copied
+into a new chat. It follows existing chat retention/deletion. Rolling summaries
+are model-maintained aids, not authoritative evidence; the transcript and fresh
+business-tool results take precedence. These controls improve grounding and recall
+but do not guarantee every answer. Unavailable services still use the explicitly
+marked limited-response path.
+
 ## Catalog-wide AI descriptions and missing images
 
 Store admin **All Products** has separate **Fill Missing Descriptions** and

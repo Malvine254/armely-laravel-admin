@@ -2,7 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\MessageController;
+use App\Models\ChatMessage;
+use App\Models\ChatSession;
 use App\Models\User;
+use App\Services\Assistant\AssistantToolkit;
+use App\Services\Assistant\ConversationMemory;
 use App\Services\AzureOpenAiChatService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -280,11 +285,10 @@ class AssistantChatHardeningTest extends TestCase
         config()->set('services.azure_openai.api_key', 'test-key');
         config()->set('services.azure_openai.deployment', 'test-deployment');
 
-        $toolCallIssued = false;
+        $round = 0;
 
-        Http::fake(function ($request) use (&$toolCallIssued) {
-            if (!$toolCallIssued) {
-                $toolCallIssued = true;
+        Http::fake(function ($request) use (&$round) {
+            if (++$round === 1) {
 
                 return Http::response([
                     'choices' => [[
@@ -298,6 +302,7 @@ class AssistantChatHardeningTest extends TestCase
                                     'arguments' => json_encode([
                                         'query' => 'wireless collaboration bar',
                                         'category' => 'video conferencing',
+                                        'product_kind' => 'device',
                                     ]),
                                 ],
                             ]],
@@ -311,6 +316,10 @@ class AssistantChatHardeningTest extends TestCase
                 ->firstWhere('role', 'tool');
             $this->assertNotNull($toolResult);
             $this->assertStringContainsString('CONF-BAR', (string) $toolResult['content']);
+
+            if ($round === 2) {
+                return $this->fakeToolCall('present_bar', 'present_products', ['product_ids' => ['CONF-BAR']]);
+            }
 
             return Http::response([
                 'choices' => [[
@@ -1359,6 +1368,499 @@ class AssistantChatHardeningTest extends TestCase
         $this->assertTrue(collect($response->json('data.actions', []))->contains(
             static fn (array $action) => ($action['link'] ?? '') === '/cart'
         ));
+    }
+
+    public function test_saved_context_survives_long_chats_and_applies_corrections_and_task_resets(): void
+    {
+        config()->set('services.azure_openai', [
+            'endpoint' => 'https://example.openai.azure.com/openai/v1',
+            'api_key' => 'test-key',
+            'deployment' => 'test-deployment',
+        ]);
+        $user = $this->createCustomer('Memory User', 'memory@example.com');
+        $this->insertCatalogProduct('LAP-32', 'Lenovo Business Laptop', 'Laptop with 32 GB RAM.', 1199, 'Laptops');
+        $this->insertCatalogProduct('LAP-EXPENSIVE', 'Lenovo Business Laptop Pro', 'Laptop with 32 GB RAM.', 1399, 'Laptops');
+        $this->insertCatalogProduct('LAP-16', 'Lenovo Business Laptop Basic', 'Laptop with 16 GB RAM.', 799, 'Laptops');
+        $this->insertCatalogProduct('PRINTER', 'Contoso Laser Printer', 'Office laser printer.', 199, 'Printers');
+
+        $replies = [
+            $this->fakeToolCall('remember', 'update_conversation_context', [
+                'task' => 'Choose business laptops',
+                'category' => 'laptop',
+                'brand' => 'Lenovo',
+                'quantity' => 3,
+                'budget' => 1500,
+                'budget_scope' => 'per_unit',
+                'must_include' => ['32 GB RAM'],
+                'summary' => 'Customer needs three Lenovo laptops with 32 GB RAM, up to 1500 USD per unit.',
+            ]),
+            Http::response(['choices' => [['message' => ['content' => 'I have saved your requirements.']]]]),
+        ];
+        $prompts = [];
+        Http::preventStrayRequests();
+        Http::fake(function ($request) use (&$replies, &$prompts) {
+            $prompts[] = data_get($request->data(), 'messages.0.content');
+            $this->assertNotEmpty($replies);
+
+            return array_shift($replies);
+        });
+
+        $first = $this->actingAs($user, 'sanctum')->postJson('/api/v1/messages/assistant/chat', [
+            'message' => 'I need three Lenovo laptops with 32 GB RAM, under $1500 each.',
+        ])->assertOk()->assertJsonPath('data.source', 'tool_agent');
+        $sessionId = $first->json('data.chat_session.id');
+        $original = ChatMessage::where('chat_session_id', $sessionId)->where('role', 'user')->first();
+        $this->assertSame(3, data_get($original->metadata, 'conversation_memory.quantity'));
+
+        for ($i = 0; $i < 24; $i++) {
+            ChatMessage::create([
+                'chat_session_id' => $sessionId,
+                'user_id' => $user->id,
+                'role' => $i % 2 === 0 ? 'user' : 'assistant',
+                'content' => "Small talk message {$i}",
+            ]);
+        }
+
+        $replies = [
+            $this->fakeToolCall('correct', 'update_conversation_context', [
+                'quantity' => 5,
+                'budget' => 1200,
+                'summary' => 'Customer now needs five Lenovo laptops with 32 GB RAM, up to 1200 USD per unit.',
+            ]),
+            $this->fakeToolCall('search', 'search_catalog', ['query' => 'business laptop', 'product_kind' => 'device']),
+            $this->fakeToolCall('present_laptop', 'present_products', ['product_ids' => ['LAP-32']]),
+            Http::response(['choices' => [['message' => ['content' => 'Here is the matching laptop.']]]]),
+        ];
+        $corrected = $this->actingAs($user, 'sanctum')->postJson('/api/v1/messages/assistant/chat', [
+            'message' => 'Actually make it five and reduce the budget to $1200 each. Show matches.',
+            'chat_session_id' => $sessionId,
+        ])->assertOk()->assertJsonPath('data.source', 'tool_agent');
+
+        $this->assertSame(['LAP-32'], array_column($corrected->json('data.product_suggestions'), 'product_id'));
+        $this->assertStringContainsString('Customer needs three Lenovo laptops', $prompts[2]);
+        $checkpoint = ChatMessage::where('chat_session_id', $sessionId)->where('role', 'user')->latest('id')->first();
+        $this->assertSame(5, data_get($checkpoint->metadata, 'conversation_memory.quantity'));
+        $this->assertSame(1200, data_get($checkpoint->metadata, 'conversation_memory.budget'));
+        $this->assertSame(['32 GB RAM'], data_get($checkpoint->metadata, 'conversation_memory.must_include'));
+
+        $replies = [
+            $this->fakeToolCall('new_task', 'update_conversation_context', [
+                'reset_task' => true,
+                'task' => 'Find an office printer',
+                'category' => 'printer',
+                'summary' => 'The customer has switched to office printers. Laptop requirements do not apply.',
+            ]),
+            $this->fakeToolCall('search_printer', 'search_catalog', ['query' => 'office printer', 'product_kind' => 'device']),
+            $this->fakeToolCall('present_printer', 'present_products', ['product_ids' => ['PRINTER']]),
+            Http::response(['choices' => [['message' => ['content' => 'Here is an office printer.']]]]),
+        ];
+        $printer = $this->actingAs($user, 'sanctum')->postJson('/api/v1/messages/assistant/chat', [
+            'message' => 'New task: show an office printer instead.',
+            'chat_session_id' => $sessionId,
+        ])->assertOk()->assertJsonPath('data.source', 'tool_agent');
+        $this->assertSame(['PRINTER'], array_column($printer->json('data.product_suggestions'), 'product_id'));
+        $latest = ChatMessage::where('chat_session_id', $sessionId)->where('role', 'user')->latest('id')->first();
+        $this->assertArrayNotHasKey('brand', $latest->metadata['conversation_memory']);
+        $this->assertArrayNotHasKey('must_include', $latest->metadata['conversation_memory']);
+    }
+
+    public function test_history_and_memory_are_scoped_to_one_chat_and_support_backward_paging(): void
+    {
+        $user = $this->createCustomer('History User', 'history@example.com');
+        $other = $this->createCustomer('Other History User', 'other-history@example.com');
+        $session = ChatSession::create(['user_id' => $user->id, 'title' => 'Original']);
+        $first = $session->messages()->create(['user_id' => $user->id, 'role' => 'user', 'content' => 'Need five monitors.']);
+        $memory = new ConversationMemory($session, $first);
+        $this->assertTrue($memory->update(['quantity' => 5, 'summary' => 'Customer needs five monitors.'])['ok']);
+
+        foreach ([$user, $other] as $owner) {
+            $private = ChatSession::create(['user_id' => $owner->id, 'title' => 'Separate']);
+            $message = $private->messages()->create(['user_id' => $owner->id, 'role' => 'user', 'content' => 'Separate private discussion.']);
+            (new ConversationMemory($private, $message))->update(['summary' => 'Separate private summary.']);
+        }
+        $second = $session->messages()->create(['user_id' => $user->id, 'role' => 'assistant', 'content' => 'I can help with monitors.']);
+        $third = $session->messages()->create(['user_id' => $user->id, 'role' => 'user', 'content' => 'Prefer USB-C monitors.']);
+        $current = $session->messages()->create(['user_id' => $user->id, 'role' => 'user', 'content' => 'What did we discuss?']);
+        $memory = new ConversationMemory($session->fresh(), $current);
+        $this->assertSame(5, $memory->context()['quantity']);
+        $this->assertSame('Customer needs five monitors.', $memory->context()['summary']);
+
+        $page = $memory->history(['limit' => 2]);
+        $this->assertSame([$second->id, $third->id], array_column($page['messages'], 'message_id'));
+        $this->assertTrue($page['has_more']);
+        $older = $memory->history(['limit' => 2, 'before_message_id' => $page['next_before_message_id']]);
+        $this->assertSame([$first->id], array_column($older['messages'], 'message_id'));
+        $this->assertFalse($older['has_more']);
+        $this->assertSame([], $memory->history(['query' => 'Separate private'])['messages']);
+        $this->assertFalse($memory->update(['quantity' => 0])['ok']);
+        $this->assertSame(5, $memory->context()['quantity']);
+        $this->assertFalse($memory->history(['limit' => 21])['ok']);
+
+        $this->expectException(\InvalidArgumentException::class);
+        new ConversationMemory($private, $current);
+    }
+
+    public function test_product_lookup_rechecks_current_catalogue_data_and_does_not_invent_unknowns(): void
+    {
+        $user = $this->createCustomer('Lookup User', 'lookup@example.com');
+        $this->insertCatalogProduct('LOOKUP-1', 'Contoso Business Laptop', 'Laptop with 32 GB RAM.', 1199, 'Laptops');
+        DB::table('products')->where('tdsynnex_product_id', 'LOOKUP-1')->update([
+            'specifications' => json_encode(['online_specifications' => ['RAM' => '32 GB'], 'description_source' => 'ai-generated-from-title']),
+            'quantity' => null,
+            'is_available' => null,
+        ]);
+        $toolkit = new AssistantToolkit($user, fn () => []);
+        $first = $toolkit->execute('get_product', ['product_id' => 'LOOKUP-1']);
+        $this->assertTrue($first['ok']);
+        $this->assertSame(1199.0, $first['price_usd']);
+        $this->assertNull($first['quantity_available']);
+        $this->assertNull($first['is_available']);
+        $this->assertSame(['RAM' => '32 GB'], $first['specifications']);
+        $this->assertStringContainsString('not independent specification verification', $first['note']);
+
+        DB::table('products')->where('tdsynnex_product_id', 'LOOKUP-1')->update([
+            'sale_price' => 999,
+            'is_on_sale' => true,
+            'offer_source' => 'manual',
+        ]);
+        $this->assertSame(999.0, $toolkit->execute('get_product', ['product_id' => 'LOOKUP-1'])['price_usd']);
+        DB::table('products')->where('tdsynnex_product_id', 'LOOKUP-1')->update(['is_available' => false, 'quantity' => 10]);
+        $this->assertFalse($toolkit->execute('get_product', ['product_id' => 'LOOKUP-1'])['is_available']);
+        $this->assertSame([], $toolkit->productSuggestions());
+        DB::table('products')->where('tdsynnex_product_id', 'LOOKUP-1')->update(['is_discontinued' => true, 'quantity' => 0]);
+        $unavailable = $toolkit->execute('get_product', ['product_id' => 'LOOKUP-1']);
+        $this->assertTrue($unavailable['is_discontinued']);
+        $this->assertSame([], $toolkit->productSuggestions());
+        $this->assertFalse($toolkit->execute('get_product', ['product_id' => 'MISSING'])['ok']);
+        $this->assertFalse($toolkit->execute('get_product', ['product_id' => ['invalid']])['ok']);
+    }
+
+    public function test_product_lists_keep_their_order_and_multi_item_changes_remain_unambiguous(): void
+    {
+        $user = $this->createCustomer('List User', 'lists@example.com');
+        $session = ChatSession::create(['user_id' => $user->id, 'title' => 'Comparisons']);
+        foreach ([['A', 'B'], ['C', 'D']] as $ids) {
+            $session->messages()->create([
+                'role' => 'assistant',
+                'content' => 'Compare these products.',
+                'metadata' => ['product_suggestions' => array_map(static fn ($id) => ['product_id' => $id, 'name' => $id], $ids)],
+            ]);
+        }
+        $session->messages()->create([
+            'role' => 'assistant',
+            'content' => 'Requested cart changes.',
+            'metadata' => ['cart_operations' => [
+                ['type' => 'add_to_cart', 'items' => [['productId' => 'A', 'quantity' => 2]]],
+                ['type' => 'add_to_cart', 'items' => [['productId' => 'B', 'quantity' => 3]]],
+            ]],
+        ]);
+        for ($i = 0; $i < 12; $i++) {
+            $session->messages()->create(['role' => 'assistant', 'content' => "Small talk {$i}"]);
+        }
+        $reflection = new \ReflectionClass(MessageController::class);
+        $context = $reflection->getMethod('loadRecentProductContext')
+            ->invoke($reflection->newInstanceWithoutConstructor(), $session->id);
+        $this->assertSame(['C', 'D'], array_column($context['product_lists'][0]['products_in_display_order'], 'product_id'));
+        $this->assertSame(['A', 'B'], array_column($context['product_lists'][1]['products_in_display_order'], 'product_id'));
+        $this->assertCount(2, $context['staged_items']);
+        $this->assertArrayNotHasKey('staged_product_id', $context);
+
+        $this->insertCatalogProduct('A', 'Contoso Dock A', 'USB-C dock.', 99, 'Docking Stations');
+        $this->insertCatalogProduct('B', 'Contoso Dock B', 'USB-C dock.', 149, 'Docking Stations');
+        $toolkit = new AssistantToolkit($user, fn () => [], $context + ['cart' => [
+            ['productId' => 'A', 'quantity' => 2],
+            ['productId' => 'B', 'quantity' => 3],
+        ]]);
+        $this->assertFalse($toolkit->execute('update_cart_quantity', ['quantity' => 5])['ok']);
+        $this->assertTrue($toolkit->execute('update_cart_quantity', ['product_id' => 'B', 'quantity' => 5, 'mode' => 'cart'])['ok']);
+        $this->assertSame('set_cart_quantity', $toolkit->cartOperations()[0]['type']);
+        $this->assertSame(5, $toolkit->execute('view_cart', [])['lines'][1]['quantity']);
+
+        $emptyCart = new AssistantToolkit($user, fn () => [], $context + ['cart_provided' => true, 'cart' => []]);
+        $this->assertFalse($emptyCart->execute('update_cart_quantity', ['product_id' => 'B', 'quantity' => 5])['ok']);
+        $this->assertSame([], $emptyCart->cartOperations());
+
+        $session->messages()->create([
+            'role' => 'assistant',
+            'content' => 'Requested changes, then removed B.',
+            'metadata' => ['cart_operations' => [
+                ['type' => 'add_to_cart', 'items' => [['productId' => 'A', 'quantity' => 2], ['productId' => 'B', 'quantity' => 3]]],
+                ['type' => 'remove_from_cart', 'items' => [['productId' => 'B']]],
+            ]],
+        ]);
+        $context = $reflection->getMethod('loadRecentProductContext')
+            ->invoke($reflection->newInstanceWithoutConstructor(), $session->id);
+        $this->assertSame('A', $context['staged_product_id']);
+    }
+
+    public function test_total_budgets_and_saved_requirements_cannot_be_silently_relaxed(): void
+    {
+        $user = $this->createCustomer('Budget User', 'budget-memory@example.com');
+        $session = ChatSession::create(['user_id' => $user->id, 'title' => 'Budget']);
+        $message = $session->messages()->create(['user_id' => $user->id, 'role' => 'user', 'content' => 'Five Lenovo laptops for $3000 total.']);
+        $memory = new ConversationMemory($session, $message);
+        $memory->update(['brand' => 'Lenovo', 'budget' => 3000, 'budget_scope' => 'total', 'quantity' => 5, 'must_include' => ['32 GB RAM']]);
+        $captured = [];
+        $toolkit = new AssistantToolkit($user, function ($query, $context) use (&$captured) {
+            $captured = $context;
+
+            return ['products' => []];
+        }, [], $memory);
+        $toolkit->execute('search_catalog', ['query' => 'laptop', 'product_kind' => 'device', 'max_price' => 5000, 'must_include' => []]);
+        $this->assertSame(600.0, $captured['max_budget']);
+        $this->assertSame(['32 GB RAM'], $captured['required_specs']);
+        $this->assertFalse($toolkit->execute('search_catalog', ['query' => 'laptop', 'product_kind' => 'device', 'brand' => 'Contoso'])['ok']);
+        $this->assertFalse($toolkit->execute('update_conversation_context', ['selected_product_ids' => ['INVENTED']])['ok']);
+        $memory->update(['quantity' => null]);
+        $this->assertFalse($toolkit->execute('search_catalog', ['query' => 'laptop', 'product_kind' => 'device'])['ok']);
+    }
+
+    public function test_invoice_queries_filter_before_paging_and_total_all_owned_matches(): void
+    {
+        Schema::create('invoices', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('user_id');
+            $table->string('invoice_number');
+            $table->string('order_number')->nullable();
+            $table->string('status');
+            $table->decimal('total_amount', 12, 2);
+            $table->decimal('paid_amount', 12, 2);
+            $table->json('items')->nullable();
+            $table->timestamp('issued_at');
+            $table->timestamp('due_at')->nullable();
+        });
+        $user = $this->createCustomer('Invoice Query User', 'invoice-query@example.com');
+        $other = $this->createCustomer('Other Invoice User', 'other-invoice@example.com');
+        for ($i = 0; $i < 37; $i++) {
+            DB::table('invoices')->insert([
+                'user_id' => $user->id,
+                'invoice_number' => "INV-{$i}",
+                'status' => $i < 12 ? 'pending' : 'paid',
+                'total_amount' => 100,
+                'paid_amount' => $i < 12 ? 20 : 100,
+                'issued_at' => now()->addMinutes($i),
+            ]);
+        }
+        DB::table('invoices')->insert([
+            'user_id' => $other->id,
+            'invoice_number' => 'PRIVATE-INVOICE',
+            'status' => 'pending',
+            'total_amount' => 90000,
+            'paid_amount' => 0,
+            'issued_at' => now(),
+        ]);
+        $toolkit = new AssistantToolkit($user, fn () => []);
+        $open = $toolkit->execute('list_invoices', ['status' => 'open', 'limit' => 2]);
+        $this->assertSame(12, $open['matching_count']);
+        $this->assertSame(2, $open['result_count']);
+        $this->assertSame(960.0, $open['total_outstanding_usd']);
+        $next = $toolkit->execute('list_invoices', ['status' => 'open', 'limit' => 2, 'offset' => $open['next_offset']]);
+        $this->assertSame([], array_intersect(array_column($open['invoices'], 'invoice_number'), array_column($next['invoices'], 'invoice_number')));
+        $this->assertSame(960.0, $next['total_outstanding_usd']);
+        $last = $toolkit->execute('list_invoices', ['status' => 'open', 'limit' => 2, 'offset' => 10]);
+        $this->assertFalse($last['has_more']);
+        $this->assertNull($last['next_offset']);
+        $this->assertSame(0, $toolkit->execute('list_invoices', ['invoice_number' => 'PRIVATE-INVOICE'])['matching_count']);
+        $this->assertSame(25, $toolkit->execute('list_invoices', ['status' => 'paid'])['matching_count']);
+        $this->assertFalse($toolkit->execute('list_invoices', ['offset' => -1])['ok']);
+        $this->assertFalse($toolkit->execute('list_invoices', ['status' => 'unknown'])['ok']);
+    }
+
+    public function test_a_saved_checkpoint_survives_a_subsequent_agent_failure(): void
+    {
+        config()->set('services.azure_openai', [
+            'endpoint' => 'https://example.openai.azure.com/openai/v1',
+            'api_key' => 'test-key',
+            'deployment' => 'test-deployment',
+        ]);
+        $round = 0;
+        Http::fake(function () use (&$round) {
+            if (++$round === 1) {
+                return $this->fakeToolCall('remember_before_failure', 'update_conversation_context', [
+                    'quantity' => 5, 'summary' => 'Customer needs five displays.',
+                ]);
+            }
+
+            return Http::response(['error' => 'Provider unavailable'], 503);
+        });
+        $user = $this->createCustomer('Memory Failure User', 'memory-failure@example.com');
+        $response = $this->actingAs($user, 'sanctum')->postJson('/api/v1/messages/assistant/chat', [
+            'message' => 'Remember that I need five displays.',
+        ])->assertOk()->assertJsonPath('data.degraded', true);
+        $session = ChatSession::findOrFail($response->json('data.chat_session.id'));
+        $next = $session->messages()->create(['user_id' => $user->id, 'role' => 'user', 'content' => 'Continue.']);
+        $this->assertSame(5, (new ConversationMemory($session, $next))->context()['quantity']);
+    }
+
+    public function test_order_and_linked_quote_queries_only_return_customer_records(): void
+    {
+        Schema::create('quotes', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('user_id');
+            $table->string('quote_id');
+            $table->string('status');
+            $table->decimal('total_amount', 12, 2);
+            $table->timestamps();
+        });
+        Schema::create('orders', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('user_id');
+            $table->string('quote_id')->nullable();
+            $table->string('order_number');
+            $table->string('status');
+            $table->string('payment_status');
+            $table->decimal('total_amount', 12, 2);
+            $table->json('items')->nullable();
+            $table->json('tracking_info')->nullable();
+            $table->timestamps();
+        });
+        $user = $this->createCustomer('Account Query User', 'account-query@example.com');
+        $other = $this->createCustomer('Other Account User', 'other-account@example.com');
+        foreach ([$user, $user, $other] as $index => $owner) {
+            DB::table('quotes')->insert([
+                'user_id' => $owner->id, 'quote_id' => "Q-{$index}", 'status' => 'approved',
+                'total_amount' => 500, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            DB::table('orders')->insert([
+                'user_id' => $owner->id, 'quote_id' => "Q-{$index}", 'order_number' => "O-{$index}",
+                'status' => 'delivered', 'payment_status' => 'paid', 'total_amount' => 500,
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+        $toolkit = new AssistantToolkit($user, fn () => []);
+        $orders = $toolkit->execute('list_orders', ['status' => 'delivered', 'limit' => 1]);
+        $this->assertSame(2, $orders['matching_count']);
+        $this->assertSame('O-1', $orders['orders'][0]['order_number']);
+        $this->assertSame('O-0', $toolkit->execute('list_orders', ['offset' => $orders['next_offset']])['orders'][0]['order_number']);
+        $quotes = $toolkit->execute('list_quotes', ['linked_order_status' => 'delivered', 'limit' => 1]);
+        $this->assertSame(2, $quotes['matching_count']);
+        $this->assertSame('O-1', $quotes['quotes'][0]['order_number']);
+        $this->assertSame('Q-0', $toolkit->execute('list_quotes', ['offset' => $quotes['next_offset']])['quotes'][0]['quote_id']);
+        $this->assertSame([], $toolkit->execute('list_orders', ['order_number' => 'O-2'])['orders']);
+        $this->assertSame([], $toolkit->execute('list_quotes', ['quote_id' => 'Q-2'])['quotes']);
+    }
+
+    #[DataProvider('naturalDeviceRequests')]
+    public function test_agent_can_refine_an_unsuccessful_search_without_customer_keyword_coaching(string $term, string $brand, string $name, string $request): void
+    {
+        config()->set('services.azure_openai', [
+            'endpoint' => 'https://example.openai.azure.com/openai/v1',
+            'api_key' => 'test-key',
+            'deployment' => 'test-deployment',
+        ]);
+        $user = $this->createCustomer('Natural Search User', 'natural-search@example.com');
+        for ($i = 0; $i < 130; $i++) {
+            $this->insertCatalogProduct("CASE-{$i}", "Protective case for {$term} {$i}", 'Protective tablet accessory.', 49, 'Tablet Accessories', 'Accessory Supplier');
+        }
+        $this->insertCatalogProduct('DEVICE-NEW', $name, '11-inch tablet with 128 GB storage and USB-C.', 799, 'Handheld Computing', $brand);
+        $this->insertCatalogProduct('DEVICE-OLD', "{$name} Previous Generation", '10-inch tablet with 64 GB storage.', 499, 'Handheld Computing', $brand);
+        $replies = [
+            $this->fakeToolCall('initial_search', 'search_catalog', ['query' => $term . 's', 'product_kind' => 'device']),
+            $this->fakeToolCall('refined_search', 'search_catalog', [
+                'query' => $term,
+                'alternate_queries' => [$brand . ' tablet'],
+                'brand' => $brand,
+                'category' => 'tablet',
+                'product_kind' => 'device',
+            ]),
+            $this->fakeToolCall('recommend', 'present_products', ['product_ids' => ['DEVICE-NEW']]),
+            Http::response(['choices' => [['message' => ['content' => 'The newer model offers more storage; the older model costs less.']]]]),
+        ];
+        $results = [];
+        Http::preventStrayRequests();
+        Http::fake(function ($request) use (&$replies, &$results) {
+            $messages = (array) data_get($request->data(), 'messages', []);
+            $this->assertStringContainsString('Natural Search User', $messages[0]['content']);
+            $lastTool = collect($messages)->last(static fn ($message) => ($message['role'] ?? '') === 'tool');
+            if ($lastTool) {
+                $results[] = json_decode($lastTool['content'], true);
+            }
+            $this->assertNotEmpty($replies);
+
+            return array_shift($replies);
+        });
+
+        $response = $this->actingAs($user, 'sanctum')->postJson('/api/v1/messages/assistant/chat', [
+            'message' => $request,
+        ])->assertOk()->assertJsonPath('data.source', 'tool_agent')->assertJsonPath('data.degraded', false);
+
+        $this->assertSame(0, $results[0]['result_count']);
+        $this->assertSame(['DEVICE-NEW', 'DEVICE-OLD'], array_column($results[1]['products'], 'product_id'));
+        $this->assertSame(['DEVICE-NEW'], array_column($response->json('data.product_suggestions'), 'product_id'));
+        $this->assertSame(799.0, (float) $response->json('data.product_suggestions.0.price'));
+        Http::assertSentCount(4);
+    }
+
+    public static function naturalDeviceRequests(): array
+    {
+        return [
+            'iPad request' => ['ipad', 'Apple', 'Apple iPad A16', 'Find me the best ipads.'],
+            'unlisted product family with ambiguous accessory keyword' => ['novaslate', 'Contoso', 'Contoso NovaSlate ARM Tablet', 'Find me the best Contoso novaslates.'],
+        ];
+    }
+
+    public function test_candidate_search_pages_through_accessories_without_automatically_recommending_them(): void
+    {
+        $user = $this->createCustomer('Candidate User', 'candidates@example.com');
+        for ($i = 0; $i < 25; $i++) {
+            $this->insertCatalogProduct("CASE-{$i}", "NovaSlate protective case {$i}", 'Rugged case for tablets.', 49, 'Tablet Cases');
+        }
+        $this->insertCatalogProduct('DEVICE', 'Contoso NovaSlate Pro', 'Complete tablet computer.', 799, 'Handheld Computing');
+        $reflection = new \ReflectionClass(MessageController::class);
+        $controller = $reflection->newInstanceWithoutConstructor();
+        $search = fn ($query, $context, $limit) => $reflection->getMethod('discoverProductsForAssistant')->invoke($controller, $query, $context, $limit);
+        $toolkit = new AssistantToolkit($user, $search);
+        $arguments = ['query' => 'novaslate', 'product_kind' => 'device'];
+        $first = $toolkit->execute('search_catalog', $arguments);
+        $this->assertCount(12, $first['products']);
+        $this->assertSame(12, $first['accessory_hint_count']);
+        $this->assertTrue($first['has_more']);
+        $this->assertFalse($toolkit->execute('present_products', ['product_ids' => ['DEVICE']])['ok']);
+        $second = $toolkit->execute('search_catalog', $arguments + ['offset' => $first['next_offset']]);
+        $third = $toolkit->execute('search_catalog', $arguments + ['offset' => $second['next_offset']]);
+        $this->assertSame(['CASE-24', 'DEVICE'], array_column($third['products'], 'product_id'));
+        $this->assertSame([], $toolkit->productSuggestions());
+        $this->assertFalse($toolkit->execute('present_products', ['product_ids' => ['UNSEEN']])['ok']);
+        $this->assertTrue($toolkit->execute('present_products', ['product_ids' => ['DEVICE']])['ok']);
+        $this->assertSame(['DEVICE'], array_column($toolkit->productSuggestions(), 'product_id'));
+
+        $accessories = new AssistantToolkit($user, $search);
+        $found = $accessories->execute('search_catalog', ['query' => 'novaslate case', 'product_kind' => 'accessory']);
+        $this->assertNotEmpty($found['products']);
+        $this->assertTrue($accessories->execute('present_products', ['product_ids' => ['CASE-0']])['ok']);
+        $this->assertSame(['CASE-0'], array_column($accessories->productSuggestions(), 'product_id'));
+    }
+
+    public function test_recommendations_revalidate_price_and_availability_against_search_requirements(): void
+    {
+        $user = $this->createCustomer('Recheck User', 'recheck@example.com');
+        $this->insertCatalogProduct('LAPTOP', 'Contoso Business Laptop', 'Business notebook.', 449, 'Laptops');
+        $session = ChatSession::query()->create(['user_id' => $user->id, 'title' => 'Budget']);
+        $current = $session->messages()->create(['user_id' => $user->id, 'role' => 'user', 'content' => 'Find a laptop under $500.']);
+        $memory = new ConversationMemory($session, $current);
+        $memory->update(['budget' => 500, 'budget_scope' => 'per_unit']);
+        $reflection = new \ReflectionClass(MessageController::class);
+        $controller = $reflection->newInstanceWithoutConstructor();
+        $search = fn ($query, $context, $limit) => $reflection->getMethod('discoverProductsForAssistant')->invoke($controller, $query, $context, $limit);
+        $toolkit = new AssistantToolkit($user, $search, [], $memory);
+        $toolkit->execute('search_catalog', ['query' => 'business laptop', 'product_kind' => 'device', 'max_price' => 500]);
+        $this->assertSame([], $toolkit->productSuggestions());
+        DB::table('products')->where('tdsynnex_product_id', 'LAPTOP')->update(['base_price' => 599]);
+        $this->assertFalse($toolkit->execute('present_products', ['product_ids' => ['LAPTOP']])['ok']);
+        $this->assertSame([], $toolkit->productSuggestions());
+        $lookup = new AssistantToolkit($user, $search, [], $memory);
+        $this->assertTrue($lookup->execute('get_product', ['product_id' => 'LAPTOP'])['ok']);
+        $this->assertFalse($lookup->execute('present_products', ['product_ids' => ['LAPTOP']])['ok']);
+        DB::table('products')->where('tdsynnex_product_id', 'LAPTOP')->update(['base_price' => 450]);
+        $this->assertTrue($toolkit->execute('present_products', ['product_ids' => ['LAPTOP']])['ok']);
+        $this->assertSame(450.0, $toolkit->productSuggestions()[0]['price']);
+        $memory->update(['budget' => 400]);
+        $this->assertFalse($toolkit->execute('present_products', ['product_ids' => ['LAPTOP']])['ok']);
+        $this->assertSame([], $toolkit->productSuggestions());
+        $memory->update(['budget' => 500]);
+        DB::table('products')->where('tdsynnex_product_id', 'LAPTOP')->update(['is_available' => false]);
+        $this->assertFalse($toolkit->execute('present_products', ['product_ids' => ['LAPTOP']])['ok']);
+        $this->assertSame([], $toolkit->productSuggestions());
     }
 
     private function fakeToolCall(string $id, string $name, array $arguments): \GuzzleHttp\Promise\PromiseInterface

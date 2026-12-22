@@ -15,10 +15,12 @@ use App\Models\User;
 use App\Models\AppSetting;
 use App\Models\ChatAttachment;
 use App\Services\Assistant\AssistantToolkit;
+use App\Services\Assistant\ConversationMemory;
 use App\Services\AzureOpenAiChatService;
 use App\Services\NotificationService;
 use App\Services\TDSynnexService;
 use App\Support\ChatIntentSignals;
+use App\Support\OfferPricing;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -607,7 +609,7 @@ class MessageController extends Controller
             ]);
         }
 
-        $agentResult = $this->runAssistantAgent($user, $question, $session, (array) ($validated['cart'] ?? []), $attachments->all());
+        $agentResult = $this->runAssistantAgent($user, $question, $session, $storedUserMessage, $validated['cart'] ?? null, $attachments->all());
 
         if ($agentResult !== null) {
             if ($agentResult['escalation_reason'] !== null && !(bool) $session->escalated_to_human) {
@@ -1359,19 +1361,22 @@ class MessageController extends Controller
      * every catalogue, account and cart fact. Returns null when Azure OpenAI is unavailable, so
      * the deterministic local path below can still answer.
      */
-    private function runAssistantAgent(User $user, string $question, ChatSession $session, array $cart = [], array $attachments = []): ?array
+    private function runAssistantAgent(User $user, string $question, ChatSession $session, ChatMessage $currentMessage, ?array $cart = null, array $attachments = []): ?array
     {
         if (!$this->assistantService->isConfigured()) {
             return null;
         }
 
-        $recentContext = $this->loadRecentProductContext($session->id);
-        $recentContext['cart'] = $cart;
+        $recentContext = $this->loadRecentProductContext($session->id, $currentMessage->id);
+        $recentContext['cart'] = $cart ?? [];
+        $recentContext['cart_provided'] = $cart !== null;
+        $memory = new ConversationMemory($session, $currentMessage);
 
         $toolkit = new AssistantToolkit(
             $user,
-            fn (string $query, array $searchContext, int $limit): array => $this->searchProductsForAssistant($query, [], $limit, $searchContext),
-            $recentContext
+            fn (string $query, array $searchContext, int $limit): array => $this->discoverProductsForAssistant($query, $searchContext, $limit),
+            $recentContext,
+            $memory
         );
 
         try {
@@ -1381,11 +1386,14 @@ class MessageController extends Controller
                     'name' => (string) ($user->name ?? ''),
                     'email' => (string) ($user->email ?? ''),
                     'recent_products' => $recentContext['products'] ?? [],
+                    'product_lists' => $recentContext['product_lists'] ?? [],
+                    'conversation_memory' => $memory->context(),
                     'staged_product_id' => $recentContext['staged_product_id'] ?? null,
                     'staged_quantity' => $recentContext['staged_quantity'] ?? null,
-                    'cart_line_count' => count($cart),
+                    'staged_items' => $recentContext['staged_items'] ?? [],
+                    'cart_line_count' => count($cart ?? []),
                 ],
-                $this->loadRecentChatTurns($session->id, $question),
+                $this->loadRecentChatTurns($session->id, $question, $currentMessage->id),
                 $toolkit,
                 $this->buildAttachmentParts($attachments)
             );
@@ -1404,9 +1412,8 @@ class MessageController extends Controller
         }
 
         $cartOperations = $toolkit->cartOperations();
-        // Product cards are only rendered when the model actually searched the catalogue, so an
-        // account answer can never inherit leftover cards from an earlier turn.
-        $productSuggestions = $toolkit->used('search_catalog') || $cartOperations !== []
+        // Only confirmed recommendations and current cart changes produce cards.
+        $productSuggestions = $toolkit->used('present_products') || $cartOperations !== []
             ? $toolkit->productSuggestions()
             : [];
 
@@ -1470,7 +1477,9 @@ class MessageController extends Controller
     private function toolAgentIntent(AssistantToolkit $toolkit): string
     {
         foreach ([
+            'present_products' => 'product_search',
             'search_catalog' => 'product_search',
+            'get_product' => 'product_search',
             'add_to_cart' => 'product_search',
             'list_orders' => 'order_status',
             'list_quotes' => 'quote_management',
@@ -1488,47 +1497,94 @@ class MessageController extends Controller
      * Products the customer has already been shown, plus anything staged into their cart, so a
      * follow-up like "make it five" resolves without asking them to name the product again.
      */
-    private function loadRecentProductContext(int $chatSessionId): array
+    private function loadRecentProductContext(int $chatSessionId, ?int $beforeMessageId = null): array
     {
         if (!Schema::hasTable('chat_messages')) {
             return [];
         }
 
         $messages = ChatMessage::where('chat_session_id', $chatSessionId)
+            ->when($beforeMessageId !== null, fn ($query) => $query->where('id', '<', $beforeMessageId))
             ->where('role', 'assistant')
+            ->where(function ($query) {
+                $query->whereJsonLength('metadata->product_suggestions', '>', 0)
+                    ->orWhereJsonLength('metadata->cart_operations', '>', 0)
+                    ->orWhereJsonLength('metadata->cart_operation->items', '>', 0);
+            })
             ->orderByDesc('id')
             ->limit(6)
-            ->get(['metadata']);
+            ->get(['id', 'metadata']);
 
         $products = [];
+        $productLists = [];
+        $stagedItems = [];
+        $foundCartChange = false;
         $stagedProductId = null;
         $stagedQuantity = null;
 
         foreach ($messages as $message) {
-            $cartItem = data_get($message->metadata, 'cart_operations.0.items.0')
-                ?? data_get($message->metadata, 'cart_operation.items.0');
-            if ($stagedProductId === null && is_array($cartItem) && !empty($cartItem['productId'])) {
-                $stagedProductId = (string) $cartItem['productId'];
-                $stagedQuantity = (int) ($cartItem['quantity'] ?? 1);
+            $operations = (array) data_get($message->metadata, 'cart_operations', []);
+            if ($operations === [] && data_get($message->metadata, 'cart_operation')) {
+                $operations = [array_replace(['type' => 'add_to_cart'], (array) data_get($message->metadata, 'cart_operation'))];
+            }
+            if (!$foundCartChange && $operations !== []) {
+                $foundCartChange = true;
+                foreach ($operations as $operation) {
+                    if (($operation['type'] ?? '') === 'remove_from_cart') {
+                        foreach ((array) ($operation['items'] ?? []) as $cartItem) {
+                            unset($stagedItems[(string) ($cartItem['productId'] ?? '')]);
+                        }
+                        continue;
+                    }
+                    if (!in_array($operation['type'] ?? '', ['add_to_cart', 'set_cart_quantity', 'prepare_quote'], true)) {
+                        continue;
+                    }
+                    foreach ((array) ($operation['items'] ?? []) as $cartItem) {
+                        if (!empty($cartItem['productId'])) {
+                            $stagedItems[(string) $cartItem['productId']] = [
+                                'product_id' => (string) $cartItem['productId'],
+                                'requested_quantity' => (int) ($cartItem['quantity'] ?? 1),
+                            ];
+                        }
+                    }
+                }
             }
 
+            $list = [];
             foreach ((array) data_get($message->metadata, 'product_suggestions', []) as $product) {
                 $id = (string) ($product['product_id'] ?? '');
-                if ($id === '' || isset($products[$id]) || count($products) >= 8) {
+                if ($id === '') {
                     continue;
                 }
 
-                $products[$id] = [
+                $reference = [
                     'product_id' => $id,
                     'name' => (string) ($product['name'] ?? ''),
                     'sku' => (string) ($product['sku'] ?? ''),
-                    'price_usd' => round((float) ($product['price'] ?? 0), 2),
+                    'shown_price_usd' => round((float) ($product['price'] ?? 0), 2),
+                ];
+                $list[] = $reference;
+                if (!isset($products[$id]) && count($products) < 24) {
+                    $products[$id] = $reference;
+                }
+            }
+            if ($list !== [] && count($productLists) < 3) {
+                $productLists[] = [
+                    'message_id' => $message->id,
+                    'products_in_display_order' => array_slice($list, 0, 8),
                 ];
             }
         }
 
+        if (count($stagedItems) === 1) {
+            $stagedProductId = array_values($stagedItems)[0]['product_id'];
+            $stagedQuantity = array_values($stagedItems)[0]['requested_quantity'];
+        }
+
         return array_filter([
             'products' => array_values($products),
+            'product_lists' => $productLists,
+            'staged_items' => array_values($stagedItems),
             'staged_product_id' => $stagedProductId,
             'staged_quantity' => $stagedQuantity,
         ]);
@@ -1537,15 +1593,16 @@ class MessageController extends Controller
     /**
      * @return array<int, array{role: string, content: string}>
      */
-    private function loadRecentChatTurns(int $chatSessionId, string $currentQuestion): array
+    private function loadRecentChatTurns(int $chatSessionId, string $currentQuestion, ?int $beforeMessageId = null): array
     {
         if (!Schema::hasTable('chat_messages')) {
             return [];
         }
 
         $turns = ChatMessage::where('chat_session_id', $chatSessionId)
+            ->when($beforeMessageId !== null, fn ($query) => $query->where('id', '<', $beforeMessageId))
             ->orderByDesc('id')
-            ->limit(12)
+            ->limit(21)
             ->get(['role', 'content'])
             ->reverse()
             ->map(static fn (ChatMessage $message) => [
@@ -1557,7 +1614,7 @@ class MessageController extends Controller
 
         // The turn being answered was persisted a moment ago; it is supplied separately.
         $latest = end($turns);
-        if (is_array($latest)
+        if ($beforeMessageId === null && is_array($latest)
             && strtolower($latest['role']) === 'user'
             && ChatIntentSignals::normalizeQuestion($latest['content']) === ChatIntentSignals::normalizeQuestion($currentQuestion)) {
             array_pop($turns);
@@ -2779,28 +2836,7 @@ class MessageController extends Controller
                 'specifications',
             ]);
 
-        $candidates = $products->map(function (Product $product) {
-            $activeOffer = (bool) $product->is_on_sale
-                && in_array((string) $product->offer_source, ['manual', 'verified_tdsynnex_special', 'tdsynnex_price_drop'], true)
-                && (float) $product->sale_price > 0;
-            $price = $activeOffer
-                ? (float) $product->sale_price
-                : (float) $product->base_price;
-
-            return [
-                'source' => 'db',
-                'product_id' => (string) ($product->tdsynnex_product_id ?: $product->tdsynnex_sku_no),
-                'name' => (string) ($product->product_name ?? ''),
-                'sku' => (string) ($product->tdsynnex_sku_no ?? ''),
-                'vendor' => (string) ($product->manufacturer ?: $product->vendor_id ?: 'TD SYNNEX'),
-                'price' => $price,
-                'description' => (string) ($product->description ?? ''),
-                'category' => (string) ($product->category_segment ?? ''),
-                'specifications' => (array) ($product->specifications ?? []),
-                'image_url' => $this->extractProductImageUrl($product->images, $product),
-                'is_discontinued' => (bool) $product->is_discontinued,
-            ];
-        })->values();
+        $candidates = $products->map(fn (Product $product) => $this->assistantCatalogCandidate($product))->values();
 
         // Assistant results are intentionally database-only. This prevents remote or demo data
         // from being represented as products currently present in the storefront catalog.
@@ -3116,6 +3152,112 @@ class MessageController extends Controller
                 return $item;
             })
             ->all();
+    }
+
+    private function assistantCatalogCandidate(Product $product): array
+    {
+        return [
+            'source' => 'db',
+            'product_id' => (string) ($product->tdsynnex_product_id ?: $product->tdsynnex_sku_no),
+            'name' => (string) ($product->product_name ?? ''),
+            'sku' => (string) ($product->tdsynnex_sku_no ?? ''),
+            'vendor' => (string) ($product->manufacturer ?: $product->vendor_id ?: 'TD SYNNEX'),
+            'price' => OfferPricing::sellPrice($product),
+            'description' => (string) ($product->description ?? ''),
+            'category' => (string) ($product->category_segment ?? ''),
+            'specifications' => (array) ($product->specifications ?? []),
+            'image_url' => $this->extractProductImageUrl($product->images, $product),
+            'is_discontinued' => (bool) $product->is_discontinued,
+        ];
+    }
+
+    private function discoverProductsForAssistant(string $query, array $context, int $limit): array
+    {
+        $queries = array_values(array_unique([$query, ...(array) ($context['alternate_queries'] ?? [])]));
+        $priceSql = "CASE WHEN is_on_sale = 1 AND offer_source IN ('manual', 'verified_tdsynnex_special', 'tdsynnex_price_drop') AND sale_price > 0 THEN sale_price ELSE base_price END";
+        $base = Product::query()
+            ->where(fn ($builder) => $builder->where('is_available', true)->orWhereNull('is_available'))
+            ->where(fn ($builder) => $builder->where('quantity', '>', 0)->orWhereNull('quantity'))
+            ->where(fn ($builder) => $builder->where('is_discontinued', false)->orWhereNull('is_discontinued'))
+            ->whereRaw('(' . $priceSql . ') > 0')
+            ->when(isset($context['max_budget']), fn ($builder) => $builder->whereRaw('(' . $priceSql . ') <= CAST(? AS DECIMAL(20, 8))', [(float) $context['max_budget']]))
+            ->where(function ($alternatives) use ($queries, $context) {
+                if (!empty($context['_product_ids'])) {
+                    $alternatives->whereIn('tdsynnex_product_id', $context['_product_ids'])
+                        ->orWhereIn('tdsynnex_sku_no', $context['_product_ids']);
+                    return;
+                }
+                foreach ($queries as $phrase) {
+                    $terms = preg_split('/\s+/u', trim($phrase), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+                    $alternatives->orWhere(function ($allTerms) use ($terms) {
+                        foreach ($terms as $term) {
+                            $allTerms->where(function ($fields) use ($term) {
+                                foreach (['product_name', 'description', 'manufacturer', 'vendor_id', 'category_segment', 'mfg_part_no', 'tdsynnex_sku_no', 'tdsynnex_product_id'] as $field) {
+                                    $fields->orWhere($field, 'like', '%' . $term . '%');
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+
+        $brand = trim((string) ($context['required_brand'] ?? ''));
+        if ($brand !== '') {
+            $base->where(fn ($builder) => $builder
+                ->where('manufacturer', 'like', '%' . $brand . '%')
+                ->orWhere('vendor_id', 'like', '%' . $brand . '%')
+                ->orWhere('product_name', 'like', '%' . $brand . '%'));
+        }
+
+        $matchingCount = (clone $base)->count();
+        $category = trim((string) ($context['required_category'] ?? ''));
+        if ($category !== '') {
+            // Supplier taxonomy is a ranking hint, not a literal category requirement.
+            $base->orderByRaw('CASE WHEN LOWER(category_segment) = ? THEN 0 WHEN LOWER(category_segment) LIKE ? THEN 1 ELSE 2 END', [
+                mb_strtolower($category), '%' . mb_strtolower($category) . '%',
+            ]);
+        }
+        $base->orderByRaw('CASE WHEN LOWER(product_name) = ? THEN 0 WHEN LOWER(product_name) LIKE ? THEN 1 ELSE 2 END', [
+            mb_strtolower($query), '%' . mb_strtolower($query) . '%',
+        ]);
+        if (!empty($context['budget_priority'])) {
+            $base->orderByRaw('(' . $priceSql . ') ASC');
+        }
+
+        $offset = (int) ($context['offset'] ?? 0);
+        $page = $base->orderBy('id')->offset($offset)->limit($limit)->get();
+        $accessoryHints = 0;
+        $rejectedRequirements = 0;
+        $products = [];
+        foreach ($page as $product) {
+            $candidate = $this->assistantCatalogCandidate($product);
+            $isAccessory = $this->isAccessoryLikeProduct($candidate)
+                || str_contains(mb_strtolower($candidate['category']), 'accessor');
+            if ($isAccessory) {
+                $accessoryHints++;
+            }
+            $requirements = (array) ($context['required_specs'] ?? []);
+            $excluded = (array) ($context['excluded_terms'] ?? []);
+            $text = mb_strtolower($candidate['name'] . ' ' . $candidate['description']);
+            if (count($this->matchRequiredProductSpecs($candidate, $requirements)) !== count($requirements)
+                || collect($excluded)->contains(fn ($term) => $this->containsCatalogTerm($text, $term))
+            ) {
+                $rejectedRequirements++;
+                continue;
+            }
+            $candidate['is_accessory_hint'] = $isAccessory;
+            $products[] = $candidate;
+        }
+
+        return [
+            'products' => $products,
+            'matching_count_before_relevance_checks' => $matchingCount,
+            'examined_count' => $page->count(),
+            'accessory_hint_count' => $accessoryHints,
+            'rejected_requirement_count' => $rejectedRequirements,
+            'has_more' => $matchingCount > $offset + $page->count(),
+            'next_offset' => $matchingCount > $offset + $page->count() ? $offset + $page->count() : null,
+        ];
     }
 
     private function extractProductSearchKeywords(string $question): array
@@ -3486,6 +3628,9 @@ class MessageController extends Controller
         ));
 
         return collect($requiredSpecs)
+            ->map(static fn ($requirement) => is_string($requirement)
+                ? ['label' => $requirement, 'terms' => [$requirement]]
+                : $requirement)
             ->filter(function ($requirement) use ($haystack) {
                 $terms = (array) ($requirement['terms'] ?? []);
 
