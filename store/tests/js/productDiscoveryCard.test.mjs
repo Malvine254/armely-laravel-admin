@@ -21,7 +21,7 @@ const product = {
   vendorName: 'TD SYNNEX',
   description: 'Renewed supplier laptop',
 }
-const render = props => renderToString(createSSRApp(ProductCard, { product, ...props }))
+const render = props => renderToString(createSSRApp(ProductCard, { product, image: 'https://images.example.com/product.jpg', ...props }))
 
 test('persisted outside-catalog matches use all normal product actions', async () => {
   const html = await render({ product: { ...product, availableQuantity: 4, productPrice: [{ rsPrice: 100, msrp: 150 }] } })

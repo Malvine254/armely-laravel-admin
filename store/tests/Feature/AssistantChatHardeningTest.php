@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\Assistant\AssistantToolkit;
 use App\Services\Assistant\ConversationMemory;
 use App\Services\AzureOpenAiChatService;
+use App\Services\RemoteProductImageFetcher;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -1609,6 +1610,10 @@ class AssistantChatHardeningTest extends TestCase
         $toolkit->execute('search_catalog', ['query' => 'laptop', 'product_kind' => 'device', 'max_price' => 5000, 'must_include' => []]);
         $this->assertSame(600.0, $captured['max_budget']);
         $this->assertSame(['32 GB RAM'], $captured['required_specs']);
+        $toolkit->execute('search_catalog', ['query' => 'laptop', 'source' => 'supplier', 'product_kind' => 'device', 'max_price' => 5000]);
+        $this->assertSame('supplier', $captured['source']);
+        $this->assertSame(600.0, $captured['max_budget']);
+        $this->assertSame(['32 GB RAM'], $captured['required_specs']);
         $this->assertFalse($toolkit->execute('search_catalog', ['query' => 'laptop', 'product_kind' => 'device', 'brand' => 'Contoso'])['ok']);
         $this->assertFalse($toolkit->execute('update_conversation_context', ['selected_product_ids' => ['INVENTED']])['ok']);
         $memory->update(['quantity' => null]);
@@ -1861,6 +1866,35 @@ class AssistantChatHardeningTest extends TestCase
         DB::table('products')->where('tdsynnex_product_id', 'LAPTOP')->update(['is_available' => false]);
         $this->assertFalse($toolkit->execute('present_products', ['product_ids' => ['LAPTOP']])['ok']);
         $this->assertSame([], $toolkit->productSuggestions());
+    }
+
+    public function test_chat_history_does_not_republish_known_broken_images_or_remove_the_products(): void
+    {
+        $user = $this->createCustomer('Image User', 'image-user@example.com');
+        $session = ChatSession::query()->create(['user_id' => $user->id, 'title' => 'Product images']);
+        $broken = 'https://cdn.example.com/expired.webp';
+        $proxy = 'https://armely.com/store/api/v1/img-proxy?url=' . urlencode(base64_encode($broken));
+        $healthy = 'https://cdn.example.com/current.jpg';
+        $message = $session->messages()->create([
+            'user_id' => $user->id, 'role' => 'assistant', 'content' => 'Catalogue products.',
+            'metadata' => ['product_suggestions' => [
+                ['product_id' => '1', 'name' => 'First', 'image_url' => $broken],
+                ['product_id' => '2', 'name' => 'Second', 'image_url' => $proxy],
+                ['product_id' => '3', 'name' => 'Third', 'image_url' => '/api/v1/img-proxy?url=' . base64_encode($broken)],
+                ['product_id' => '4', 'name' => 'Fourth', 'image_url' => $healthy],
+            ]],
+        ]);
+        app(RemoteProductImageFetcher::class)->markBroken($broken, now()->addDay());
+        Http::preventStrayRequests();
+        $this->actingAs($user, 'sanctum')->getJson('/api/v1/messages/chats/' . $session->id)
+            ->assertOk()
+            ->assertJsonCount(4, 'data.messages.0.product_suggestions')
+            ->assertJsonPath('data.messages.0.product_suggestions.0.image_url', null)
+            ->assertJsonPath('data.messages.0.product_suggestions.1.image_url', null)
+            ->assertJsonPath('data.messages.0.product_suggestions.2.image_url', null)
+            ->assertJsonPath('data.messages.0.product_suggestions.3.image_url', $healthy);
+        $this->assertSame($proxy, data_get($message->fresh()->metadata, 'product_suggestions.1.image_url'));
+        Http::assertNothingSent();
     }
 
     private function fakeToolCall(string $id, string $name, array $arguments): \GuzzleHttp\Promise\PromiseInterface

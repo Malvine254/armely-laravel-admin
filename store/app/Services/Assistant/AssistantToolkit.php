@@ -29,6 +29,7 @@ class AssistantToolkit
     private array $lookedUpProductIds = [];
     private ?string $escalationReason = null;
     private string $lastCatalogQuery = '';
+    private int $supplierSearchCount = 0;
 
     /**
      * @param callable(string, array, int): array $catalogSearch
@@ -78,7 +79,8 @@ class AssistantToolkit
 
             $this->tool('search_catalog', 'Discover catalogue candidates, not recommendations. Interpret the customer request yourself: choose concise product/model terms, intended product kind and useful alternative queries. Inspect returned names, categories and descriptions. Retry poor or empty results with a better query or another page before concluding. Nothing is shown as a product card until present_products confirms your relevant selections.', [
                 'query' => ['type' => 'string', 'description' => 'Concise searchable product or model terms, without conversational filler or words such as best.'],
-                'alternate_queries' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Up to three equivalent terms or model/category variants. Each phrase matches all its words; phrases are alternatives. Do not invent inventory or relax the customer request.'],
+                'source' => ['type' => 'string', 'enum' => ['saved_catalog', 'supplier'], 'description' => 'Start with saved_catalog. Choose supplier when saved results are missing, stale, unpriced or irrelevant. Supplier searches use the established price/availability integration, not general web guesses. Up to two supplier searches per turn.'],
+                'alternate_queries' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Up to three equivalent saved-catalogue terms or model/category variants. Each phrase matches all its words; phrases are alternatives. Supplier searches use query only. Do not invent inventory or relax the customer request.'],
                 'product_kind' => ['type' => 'string', 'enum' => ['device', 'accessory', 'any'], 'description' => 'Infer whether the customer wants the actual device, a related accessory, or a request spanning both. Do not ask them to classify an obvious request.'],
                 'brand' => ['type' => 'string', 'description' => 'Required manufacturer or vendor, when the customer named one.'],
                 'category' => ['type' => 'string', 'description' => 'Intended product concept. Supplier taxonomy is a retrieval hint; judge semantic relevance from the returned data.'],
@@ -316,6 +318,7 @@ class AssistantToolkit
     {
         $validator = Validator::make($arguments, [
             'query' => ['required', 'string', 'max:200'],
+            'source' => ['sometimes', 'in:saved_catalog,supplier'],
             'alternate_queries' => ['sometimes', 'array', 'max:3'],
             'alternate_queries.*' => ['required', 'string', 'max:150'],
             'product_kind' => ['required', 'in:device,accessory,any'],
@@ -341,7 +344,19 @@ class AssistantToolkit
         $query = trim($arguments['query']);
         $limit = (int) ($arguments['limit'] ?? 12);
         $searchContext = $requirements['context'];
+        if ($searchContext['source'] === 'supplier') {
+            if (mb_strlen($query) < 2 || $searchContext['offset'] % $limit !== 0) {
+                return ['ok' => false, 'error' => 'Supplier queries need at least two characters and a page-aligned offset. Use the returned next_offset with the same limit.'];
+            }
+            if ($this->supplierSearchCount >= 2) {
+                return ['ok' => false, 'error' => 'The supplier lookup limit for this turn has been reached. Explain what was verified and whether the search is incomplete; do not claim the supplier has no matching devices.'];
+            }
+            $this->supplierSearchCount++;
+        }
         $discovery = ($this->catalogSearch)($query, $searchContext, $limit);
+        if (($discovery['ok'] ?? true) === false) {
+            return $discovery;
+        }
         if (!isset($discovery['products']) || !is_array($discovery['products'])) {
             throw new \UnexpectedValueException('Catalogue discovery returned an invalid result.');
         }
@@ -362,6 +377,7 @@ class AssistantToolkit
         return [
             'ok' => true,
             'query' => $query,
+            'source' => $searchContext['source'],
             'alternate_queries' => $searchContext['alternate_queries'],
             'result_count' => count($products),
             'products' => array_map(static fn (array $product) => [
@@ -381,8 +397,9 @@ class AssistantToolkit
             'rejected_requirement_count' => $discovery['rejected_requirement_count'] ?? 0,
             'has_more' => (bool) ($discovery['has_more'] ?? false),
             'next_offset' => $discovery['next_offset'] ?? null,
+            'search_incomplete' => (bool) ($discovery['search_incomplete'] ?? false),
             'applied_requirements' => $searchContext,
-            'note' => 'Candidates only; nothing is displayed yet. Check actual relevance, refine wording or inspect another page if needed, then call present_products with the relevant IDs. Zero results for one wording is not proof the entire catalogue has none. Do not offer accessories instead of a requested device, or ask the customer to supply an obvious search term.',
+            'note' => 'Candidates only; nothing is displayed yet. Check actual relevance, refine wording, change source or inspect another page if needed, then call present_products with relevant IDs. Saved results are not a live supplier check; supplier results use the existing short-lived price/availability cache. search_incomplete means more supplier batches remain; next_offset may repeat to continue a partially screened page. Zero results are not proof no matching device exists. Do not substitute accessories or ask the customer for an obvious search term.',
         ];
     }
 
@@ -436,6 +453,7 @@ class AssistantToolkit
         $category = strtolower(trim((string) ($arguments['category'] ?? '')));
 
         $searchContext = [
+            'source' => $arguments['source'] ?? 'saved_catalog',
             'product_kind' => $arguments['product_kind'] ?? 'any',
             'alternate_queries' => array_map('trim', $arguments['alternate_queries'] ?? []),
             'offset' => (int) ($arguments['offset'] ?? 0),

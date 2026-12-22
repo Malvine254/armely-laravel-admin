@@ -3,7 +3,10 @@
 namespace Tests\Feature;
 
 use App\Exceptions\TDSynnexApiException;
+use App\Http\Controllers\MessageController;
 use App\Models\User;
+use App\Services\Assistant\AssistantToolkit;
+use App\Services\AzureOpenAiChatService;
 use App\Services\TDSynnexService;
 use Illuminate\Support\Facades\Http;
 use Mockery;
@@ -508,6 +511,124 @@ class ProductDiscoveryTest extends TestCase
         $this->assertSame(50, $result['total']);
         $this->assertTrue($result['total_is_estimate']);
         $this->assertTrue($result['has_more']);
+    }
+
+    public function test_bounded_supplier_screening_resumes_without_repeating_completed_batches(): void
+    {
+        config(['tdsynnex.price_availability.batch_size' => 50]);
+        $supplier = Mockery::mock(TDSynnexService::class)->makePartial();
+        $supplier->shouldReceive('discoveryCandidateSkus')->twice()->andReturn(array_map('strval', range(1, 150)));
+        foreach ([1, 2] as $batch) {
+            $supplier->shouldReceive('searchPriceAvailabilityCatalog')->once()
+                ->with('bounded tablet', 50, false, true, true, $batch)->andReturn([]);
+        }
+        $supplier->shouldReceive('searchPriceAvailabilityCatalog')->once()
+            ->with('bounded tablet', 50, false, true, true, 3)->andReturn([$this->product()]);
+
+        $first = $supplier->discoverInStockPage('bounded tablet', 10, 1, null, null, 2);
+        $this->assertSame([], $first['products']);
+        $this->assertTrue($first['total_is_estimate']);
+        $second = $supplier->discoverInStockPage('bounded tablet', 10, 1, null, null, 2);
+        $this->assertCount(1, $second['products']);
+        $this->assertFalse($second['total_is_estimate']);
+    }
+
+    public function test_missing_supplier_search_files_are_not_reported_as_no_stock(): void
+    {
+        config(['tdsynnex.price_availability.flat_file_path' => '']);
+        \Illuminate\Support\Facades\File::partialMock()->shouldReceive('glob')->andReturn([]);
+        $supplier = Mockery::mock(TDSynnexService::class)->makePartial();
+        $supplier->shouldReceive('discoveryCandidateSkus')->once()->andReturn([]);
+        $this->expectException(TDSynnexApiException::class);
+        $this->expectExceptionMessage('Supplier catalogue search data is unavailable.');
+
+        $supplier->discoverInStockPage('tablet', 12, 1, null, null, 2);
+    }
+
+    public function test_agent_can_switch_to_supplier_inventory_when_saved_ipads_are_unpriced_and_out_of_stock(): void
+    {
+        config(['services.azure_openai' => [
+            'endpoint' => 'https://example.openai.azure.com/openai/v1',
+            'api_key' => 'test-key', 'deployment' => 'test-deployment',
+        ]]);
+        \Illuminate\Support\Facades\DB::table('products')->insert([
+            'tdsynnex_product_id' => 12345, 'vendor_id' => 'Apple', 'manufacturer' => 'Apple',
+            'product_name' => 'Apple iPad Air', 'base_price' => 0, 'quantity' => 0,
+        ]);
+        \Illuminate\Support\Facades\DB::table('products')->insert([
+            'tdsynnex_product_id' => 12346, 'vendor_id' => 'Targus', 'manufacturer' => 'Targus',
+            'product_name' => 'Protective case for iPad', 'base_price' => 49, 'quantity' => 5,
+        ]);
+        $product = array_replace($this->product(), [
+            'productName' => 'Apple iPad Air 11-inch', 'manufacturer' => 'Apple',
+            'description' => '11-inch business tablet with 128 GB storage.',
+            'productPrice' => [['rsPrice' => 499, 'msrp' => 599]],
+        ]);
+        $supplier = Mockery::mock(TDSynnexService::class)->makePartial();
+        $supplier->shouldReceive('discoverInStockPage')->once()->with('ipad', 12, 1, null, null, 2)
+            ->andReturn(['products' => [$product], 'total' => 1, 'has_more' => false, 'total_is_estimate' => false]);
+        $this->app->instance(TDSynnexService::class, $supplier);
+        $controller = app(MessageController::class);
+        $method = new ReflectionMethod(MessageController::class, 'discoverProductsForAssistant');
+        $toolkit = new AssistantToolkit(new User(['name' => 'Customer']),
+            fn ($query, $context, $limit) => $method->invoke($controller, $query, $context, $limit));
+        $toolReply = static fn ($id, $name, $arguments) => ['choices' => [['message' => [
+            'content' => null, 'tool_calls' => [['id' => $id, 'type' => 'function', 'function' => [
+                'name' => $name, 'arguments' => json_encode($arguments),
+            ]]],
+        ]]]];
+        Http::preventStrayRequests();
+        Http::fakeSequence()
+            ->push($toolReply('saved', 'search_catalog', ['query' => 'ipad', 'product_kind' => 'device']))
+            ->push($toolReply('supplier', 'search_catalog', ['query' => 'ipad', 'source' => 'supplier', 'product_kind' => 'device']))
+            ->push($toolReply('present', 'present_products', ['product_ids' => ['12345']]))
+            ->push(['choices' => [['message' => ['content' => 'The supplier returned the iPad Air at $499.']]]]);
+
+        $outcome = app(AzureOpenAiChatService::class)->runAgent('Find me the best iPads for business use.', [], [], $toolkit);
+        $this->assertNotNull($outcome);
+        $this->assertSame(['12345'], array_column($toolkit->productSuggestions(), 'product_id'));
+        $this->assertSame(499.0, $toolkit->productSuggestions()[0]['price']);
+        $this->assertSame('Apple iPad Air 11-inch', $toolkit->productSuggestions()[0]['name']);
+        $this->assertDatabaseHas('products', ['tdsynnex_product_id' => 12345, 'base_price' => 499, 'quantity' => 4]);
+        Http::assertSentCount(4);
+    }
+
+    public function test_agent_reports_supplier_failure_instead_of_no_stock_and_bounds_retries(): void
+    {
+        $supplier = Mockery::mock(TDSynnexService::class);
+        $supplier->shouldReceive('discoverInStockPage')->twice()->andThrow(new TDSynnexApiException('Private provider error'));
+        $this->app->instance(TDSynnexService::class, $supplier);
+        $controller = app(MessageController::class);
+        $method = new ReflectionMethod(MessageController::class, 'discoverProductsForAssistant');
+        $toolkit = new AssistantToolkit(new User(['name' => 'Customer']),
+            fn ($query, $context, $limit) => $method->invoke($controller, $query, $context, $limit));
+        $arguments = ['query' => 'tablet', 'source' => 'supplier', 'product_kind' => 'device'];
+
+        $first = $toolkit->execute('search_catalog', $arguments);
+        $this->assertFalse($first['ok']);
+        $this->assertStringContainsString('not a no-stock result', $first['error']);
+        $this->assertStringNotContainsString('Private provider error', json_encode($first));
+        $this->assertFalse($toolkit->execute('search_catalog', $arguments)['ok']);
+        $this->assertStringContainsString('limit', $toolkit->execute('search_catalog', $arguments)['error']);
+        $this->assertSame([], $toolkit->productSuggestions());
+    }
+
+    public function test_agent_can_continue_a_partially_screened_supplier_page_without_skipping_it(): void
+    {
+        $supplier = Mockery::mock(TDSynnexService::class);
+        $supplier->shouldReceive('discoverInStockPage')->once()->with('tablet', 12, 1, null, null, 2)
+            ->andReturn(['products' => [], 'total' => 0, 'has_more' => false, 'total_is_estimate' => true]);
+        $this->app->instance(TDSynnexService::class, $supplier);
+        $controller = app(MessageController::class);
+        $method = new ReflectionMethod(MessageController::class, 'discoverProductsForAssistant');
+        $toolkit = new AssistantToolkit(new User(['name' => 'Customer']),
+            fn ($query, $context, $limit) => $method->invoke($controller, $query, $context, $limit));
+
+        $result = $toolkit->execute('search_catalog', ['query' => 'tablet', 'source' => 'supplier', 'product_kind' => 'device']);
+        $this->assertTrue($result['ok']);
+        $this->assertTrue($result['search_incomplete']);
+        $this->assertTrue($result['has_more']);
+        $this->assertSame(0, $result['next_offset']);
     }
 
     public function test_details_only_accept_a_supplier_identity_from_the_search(): void

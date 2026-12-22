@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\MessageController;
 use App\Models\Product;
+use App\Services\RemoteProductImageFetcher;
 use ReflectionClass;
 use Tests\TestCase;
 
@@ -95,6 +96,19 @@ class ProductImageUrlExtractionTest extends TestCase
         $this->assertSame(
             '/images/products/998877.jpg',
             $this->extractUrl([['imageUrl' => '/images/products/stale-name.jpg']], $product)
+        );
+    }
+
+    public function test_it_skips_known_broken_supplier_images_and_uses_the_next_candidate(): void
+    {
+        $broken = 'https://cdn.example.com/expired.webp';
+        $healthy = 'https://cdn.example.com/current.jpg';
+        app(RemoteProductImageFetcher::class)->markBroken($broken, now()->addDay());
+
+        $this->assertNull($this->extractUrl([$broken]));
+        $this->assertSame(
+            '/api/v1/img-proxy?url=' . base64_encode($healthy),
+            $this->extractUrl([$broken, $healthy])
         );
     }
 }

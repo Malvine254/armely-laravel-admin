@@ -72,6 +72,19 @@ selections after the remembered requirements change. Empty or irrelevant results
 should trigger another model-chosen search, not a request for the customer to
 supply an obvious keyword or a catalogue-wide no-stock claim.
 
+When saved results are stale, unpriced or irrelevant, the model can choose
+`search_catalog` with `source: supplier`. This reuses the storefront's TD SYNNEX
+discovery and validated product-saving flow, including its minimum-price rules;
+it does not invent stock or convert zero-price listings into valid offers.
+The same supplier configuration and catalogue files used by product discovery
+must be available. Existing short-lived supplier caching still applies.
+Saved budget/specification constraints remain in force. Each turn allows two
+supplier searches, each screening at most two new batches. Incomplete searches
+return `search_incomplete` and a continuation offset, which may repeat for a
+partially screened page. Provider failure is an explicit error, not a no-stock
+result. Selected supplier products are rechecked from their saved records before
+presentation and use the normal product details/cart paths.
+
 `get_product` reads current saved-catalogue details by product ID or SKU for
 comparisons and follow-ups;
 historical prices are not fresh evidence. Missing fields are unknown, and an
@@ -91,6 +104,25 @@ are model-maintained aids, not authoritative evidence; the transcript and fresh
 business-tool results take precedence. These controls improve grounding and recall
 but do not guarantee every answer. Unavailable services still use the explicitly
 marked limited-response path.
+
+### Failed chat product images
+
+Chat image selection and saved chat responses respect the shared broken-image
+cache, including URLs already wrapped in the image proxy. Known failed URLs are
+omitted without removing the recommendation; another saved image or the chat's
+image placeholder is used instead. The browser also remembers failed chat image
+URLs for its tab session so polling, reopening a thread and cached messages do
+not repeatedly request the same missing image. A newly discovered broken URL can
+still return its initial 404. The proxy retains real error responses rather than
+returning a misleading successful placeholder, and never bypasses its remote-host
+checks. Deploy the backend and rebuilt browser assets together for this fix.
+
+### Storefront text presentation
+
+Chat-history previews show plain-text Markdown labels instead of raw emphasis
+markers. Conversation titles and product names can span two lines, with full
+titles available on hover. Product cards grow with their content; SKU/vendor
+details and pricing rows wrap rather than being clipped in narrow layouts.
 
 ## Catalog-wide AI descriptions and missing images
 

@@ -2,6 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\TDSynnexApiException;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use App\Models\Message;
@@ -18,6 +22,7 @@ use App\Services\Assistant\AssistantToolkit;
 use App\Services\Assistant\ConversationMemory;
 use App\Services\AzureOpenAiChatService;
 use App\Services\NotificationService;
+use App\Services\RemoteProductImageFetcher;
 use App\Services\TDSynnexService;
 use App\Support\ChatIntentSignals;
 use App\Support\OfferPricing;
@@ -303,7 +308,7 @@ class MessageController extends Controller
                     'text' => $message->content,
                     'actions' => $message->actions ?? [],
                     'attachments' => $this->presentStoredAttachments($message->attachments),
-                    'product_suggestions' => (array) data_get($message->metadata, 'product_suggestions', []),
+                    'product_suggestions' => $this->presentProductSuggestions((array) data_get($message->metadata, 'product_suggestions', [])),
                     'degraded' => (bool) data_get($message->metadata, 'degraded', false),
                     'sender_name' => $senderName,
                     'created_at' => $message->created_at,
@@ -765,7 +770,7 @@ class MessageController extends Controller
 
         $assistantReply     = $this->personalizeAssistantReply((string) ($agentResult['reply'] ?? ''), $context);
         $actions            = (array) ($agentResult['actions'] ?? []);
-        $productSuggestions = (array) ($agentResult['product_suggestions'] ?? []);
+        $productSuggestions = $this->presentProductSuggestions((array) ($agentResult['product_suggestions'] ?? []));
         $source             = (string) ($agentResult['source'] ?? 'azure_openai');
         $intent             = (string) ($agentResult['intent'] ?? 'general_support');
 
@@ -1414,7 +1419,7 @@ class MessageController extends Controller
         $cartOperations = $toolkit->cartOperations();
         // Only confirmed recommendations and current cart changes produce cards.
         $productSuggestions = $toolkit->used('present_products') || $cartOperations !== []
-            ? $toolkit->productSuggestions()
+            ? $this->presentProductSuggestions($toolkit->productSuggestions())
             : [];
 
         return [
@@ -3173,6 +3178,9 @@ class MessageController extends Controller
 
     private function discoverProductsForAssistant(string $query, array $context, int $limit): array
     {
+        if (($context['source'] ?? 'saved_catalog') === 'supplier' && empty($context['_product_ids'])) {
+            return $this->discoverSupplierProductsForAssistant($query, $context, $limit);
+        }
         $queries = array_values(array_unique([$query, ...(array) ($context['alternate_queries'] ?? [])]));
         $priceSql = "CASE WHEN is_on_sale = 1 AND offer_source IN ('manual', 'verified_tdsynnex_special', 'tdsynnex_price_drop') AND sale_price > 0 THEN sale_price ELSE base_price END";
         $base = Product::query()
@@ -3184,7 +3192,9 @@ class MessageController extends Controller
             ->where(function ($alternatives) use ($queries, $context) {
                 if (!empty($context['_product_ids'])) {
                     $alternatives->whereIn('tdsynnex_product_id', $context['_product_ids'])
-                        ->orWhereIn('tdsynnex_sku_no', $context['_product_ids']);
+                        ->orWhere(fn ($fallback) => $fallback
+                            ->where(fn ($missing) => $missing->whereNull('tdsynnex_product_id')->orWhere('tdsynnex_product_id', ''))
+                            ->whereIn('tdsynnex_sku_no', $context['_product_ids']));
                     return;
                 }
                 foreach ($queries as $phrase) {
@@ -3258,6 +3268,41 @@ class MessageController extends Controller
             'has_more' => $matchingCount > $offset + $page->count(),
             'next_offset' => $matchingCount > $offset + $page->count() ? $offset + $page->count() : null,
         ];
+    }
+
+    private function discoverSupplierProductsForAssistant(string $query, array $context, int $limit): array
+    {
+        $offset = (int) ($context['offset'] ?? 0);
+        try {
+            $result = $this->tdsynnexService->discoverInStockPage(
+                $query, $limit, intdiv($offset, $limit) + 1, null, $context['max_budget'] ?? null, 2
+            );
+            $ids = [];
+            foreach ($result['products'] as $product) {
+                $saved = $this->tdsynnexService->saveDiscoveredProduct($product, $query);
+                $ids[] = (string) ($saved->tdsynnex_product_id ?: $saved->tdsynnex_sku_no);
+            }
+        } catch (TDSynnexApiException|ConnectionException|RequestException|QueryException|\InvalidArgumentException $error) {
+            Log::warning('Mela supplier catalogue lookup unavailable', ['exception' => $error::class]);
+
+            return ['ok' => false, 'source' => 'supplier', 'error' => 'Supplier price/availability lookup is unavailable. This is not a no-stock result. Explain the limitation without inventing models, specifications or prices.'];
+        }
+
+        $page = $ids === [] ? [
+            'products' => [], 'accessory_hint_count' => 0, 'rejected_requirement_count' => 0,
+        ] : $this->discoverProductsForAssistant($query, array_replace($context, [
+            'source' => 'saved_catalog', '_product_ids' => $ids, 'offset' => 0,
+        ]), $limit);
+        $incomplete = (bool) $result['total_is_estimate'];
+        $hasMore = (bool) $result['has_more'] || $incomplete;
+        $nextOffset = count($result['products']) < $limit && $incomplete ? $offset : $offset + $limit;
+
+        return array_replace($page, [
+            'matching_count_before_relevance_checks' => (int) $result['total'],
+            'search_incomplete' => $incomplete,
+            'has_more' => $hasMore,
+            'next_offset' => $hasMore ? $nextOffset : null,
+        ]);
     }
 
     private function extractProductSearchKeywords(string $question): array
@@ -3778,6 +3823,17 @@ class MessageController extends Controller
         return preg_match('/(?<![a-z0-9])' . preg_quote($term, '/') . '(?![a-z0-9])/i', strtolower($haystack)) === 1;
     }
 
+    private function presentProductSuggestions(array $products): array
+    {
+        return array_map(static function (array $product): array {
+            if (app(RemoteProductImageFetcher::class)->isKnownBroken((string) ($product['image_url'] ?? ''))) {
+                $product['image_url'] = null;
+            }
+
+            return $product;
+        }, $products);
+    }
+
     private function extractProductImageUrl(mixed $images, ?Product $product = null): ?string
     {
         // A file named after the product id is the storefront's primary image, and it is
@@ -3820,6 +3876,9 @@ class MessageController extends Controller
             // Supplier images go through the proxy so the browser never makes a cross-origin
             // image request the page CSP would block.
             if (preg_match('/^https?:\/\//i', $url) === 1) {
+                if (app(RemoteProductImageFetcher::class)->isKnownBroken($url)) {
+                    continue;
+                }
                 return '/api/v1/img-proxy?url=' . base64_encode($url);
             }
 

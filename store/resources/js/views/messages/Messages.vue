@@ -130,11 +130,11 @@
                   </div>
 
                   <div class="min-w-0 flex-1">
-                    <div class="flex items-center justify-between gap-2">
-                      <p class="text-[13px] font-bold text-gray-900 truncate">{{ session.title || 'New chat' }}</p>
+                    <div class="flex items-start justify-between gap-2">
+                      <p class="min-w-0 flex-1 line-clamp-2 break-words text-[13px] font-bold leading-5 text-gray-900" :title="formatSessionPreview(session.title)">{{ formatSessionPreview(session.title) || 'New chat' }}</p>
                       <span class="text-[10px] text-gray-400 flex-shrink-0 font-medium">{{ sessionTimeLabel(session) }}</span>
                     </div>
-                    <p class="text-[11px] text-gray-500 truncate mt-0.5">{{ session.last_message_preview || 'No messages yet' }}</p>
+                    <p class="mt-0.5 line-clamp-2 break-words text-[11px] leading-4 text-gray-500" :title="formatSessionPreview(session.last_message_preview)">{{ formatSessionPreview(session.last_message_preview) || 'No messages yet' }}</p>
                     <span v-if="session.resolved_at" class="inline-block mt-1.5 text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 font-semibold">Resolved</span>
                     <span v-else-if="session.escalated_to_human" class="inline-block mt-1.5 text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 font-semibold">Human</span>
                   </div>
@@ -298,19 +298,19 @@
                     <div class="flex gap-2">
                       <div class="w-14 h-14 rounded-lg bg-white border border-gray-100 overflow-hidden flex-shrink-0 flex items-center justify-center">
                         <img
-                          v-if="product.image_url && !product._imgError"
+                          v-if="product.image_url && !product._imgError && !failedProductImages[product.image_url]"
                           :src="product.image_url"
                           :alt="product.name"
                           class="w-full h-full object-cover"
-                          @error="product._imgError = true"
+                          @error="handleProductImageError(product)"
                         >
                         <svg v-else class="w-6 h-6 text-[#2F5597]/40" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
                         </svg>
                       </div>
-                      <div class="min-w-0">
-                        <p class="text-xs font-bold text-gray-900 truncate">{{ product.name }}</p>
-                        <p class="text-[11px] text-gray-500 truncate" v-if="product.vendor">{{ product.vendor }} · {{ product.sku || 'SKU N/A' }}</p>
+                      <div class="min-w-0 flex-1">
+                        <p class="line-clamp-2 break-words text-xs font-bold leading-4 text-gray-900" :title="product.name">{{ product.name }}</p>
+                        <p class="break-words text-[11px] text-gray-500 [overflow-wrap:anywhere]" v-if="product.vendor">{{ product.vendor }} · {{ product.sku || 'SKU N/A' }}</p>
                         <p class="text-xs font-bold text-[#2F5597] mt-0.5">{{ formatCurrency(product.price) }}</p>
                       </div>
                     </div>
@@ -619,6 +619,18 @@ const writeCachedJson = (key, value) => {
 }
 
 const PRODUCT_SUGGESTION_MAX_AGE_MS = 24 * 60 * 60 * 1000
+const failedProductImages = ref({})
+const cachedProductImageFailures = readCachedJson('mela-chat:failed-product-images', {})
+if (cachedProductImageFailures && typeof cachedProductImageFailures === 'object' && !Array.isArray(cachedProductImageFailures)) {
+  failedProductImages.value = cachedProductImageFailures
+}
+
+const handleProductImageError = (product) => {
+  product._imgError = true
+  if (!product.image_url) return
+  failedProductImages.value[product.image_url] = true
+  writeCachedJson('mela-chat:failed-product-images', failedProductImages.value)
+}
 
 const normalizeProductSuggestions = (suggestions, createdAt = null) => {
   if (!Array.isArray(suggestions)) return []
@@ -628,10 +640,12 @@ const normalizeProductSuggestions = (suggestions, createdAt = null) => {
   }
 
   return suggestions.map((item) => {
-    const imageUrl = String(item?.image_url || '').trim()
+    const rawImageUrl = String(item?.image_url || '').trim()
+    const imageUrl = rawImageUrl ? resolveProductImageUrl(rawImageUrl) : ''
     return {
       ...item,
-      image_url: imageUrl ? resolveProductImageUrl(imageUrl) : '',
+      image_url: imageUrl,
+      _imgError: Boolean(item?._imgError || failedProductImages.value[imageUrl]),
     }
   })
 }
@@ -663,6 +677,15 @@ const cacheSessionMessages = (sessionId, messages) => {
 
 // The first send of a new chat creates the session server-side, so this upserts rather than
 // skipping ids the sidebar has not seen yet.
+const formatSessionPreview = (text) => {
+  return String(text || '')
+    .replace(/!?\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\*\*|__|~~|`{1,3}/g, '')
+    .replace(/^\s{0,3}(?:#{1,6}|[-*+]|\d+\.)\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 const updateSessionPreviewInstantly = (sessionId, preview, role = 'user', title = null) => {
   if (!sessionId) return
 

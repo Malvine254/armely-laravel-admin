@@ -31,7 +31,19 @@ class RemoteProductImageFetcher
 
     public function isKnownBroken(string $url): bool
     {
-        return str_starts_with($url, 'http') && Cache::has(self::failureKey($url));
+        if (str_starts_with($url, 'http') && Cache::has(self::failureKey($url))) {
+            return true;
+        }
+
+        if (str_ends_with((string) parse_url($url, PHP_URL_PATH), '/api/v1/img-proxy')) {
+            parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+            $original = is_string($query['url'] ?? null) ? base64_decode($query['url'], true) : false;
+
+            return is_string($original) && str_starts_with($original, 'http')
+                && Cache::has(self::failureKey($original));
+        }
+
+        return false;
     }
 
     public function markBroken(string $url, \DateTimeInterface|\DateInterval|int $ttl): void

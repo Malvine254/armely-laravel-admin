@@ -2409,10 +2409,16 @@ class TDSynnexService
         return $skus;
     }
 
-    public function discoverInStockPage(string $search, int $perPage, int $page, ?float $minPrice = null, ?float $maxPrice = null): array
+    public function discoverInStockPage(string $search, int $perPage, int $page, ?float $minPrice = null, ?float $maxPrice = null, ?int $maxBatches = null): array
     {
+        if ($maxBatches !== null && $maxBatches < 1) {
+            throw new \InvalidArgumentException('The supplier batch limit must be positive.');
+        }
         $minPrice = CatalogTaxonomy::storefrontMinPrice($minPrice);
         $candidates = $this->discoveryCandidateSkus($search);
+        if ($candidates === [] && $this->discoverApFiles() === []) {
+            throw new TDSynnexApiException('Supplier catalogue search data is unavailable.');
+        }
         $batchSize = max(1, min(100, (int) config('tdsynnex.price_availability.batch_size', 50)));
         $key = 'tdsynnex:discovery:in-stock:v3:' . md5(json_encode([
             strtolower(trim($search)), $candidates, $batchSize, $minPrice, $maxPrice,
@@ -2422,10 +2428,11 @@ class TDSynnexService
         $state = Cache::get($key, ['products' => [], 'batches' => 0]);
         $state['products'] = array_column($this->filterStorefrontSupplierProducts(array_values($state['products']), $minPrice, $maxPrice), null, 'productId');
         $batchCount = (int) ceil(count($candidates) / $batchSize);
+        $batchLimit = $maxBatches === null ? $batchCount : min($batchCount, $state['batches'] + $maxBatches);
 
         // Screen enough supplier batches for this page and one look-ahead item.
-        // Cache progress so later pages do not recheck earlier stock.
-        while (count($state['products']) <= $page * $perPage && $state['batches'] < $batchCount) {
+        // A bounded caller can resume a partial page using the cached progress.
+        while (count($state['products']) <= $page * $perPage && $state['batches'] < $batchLimit) {
             $products = $this->searchPriceAvailabilityCatalog($search, $batchSize, false, true, true, $state['batches'] + 1);
             foreach ($this->filterStorefrontSupplierProducts($products, $minPrice, $maxPrice) as $product) {
                 $state['products'][(string) $product['productId']] = $product;
