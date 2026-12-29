@@ -39,6 +39,7 @@ return [
         'site_key' => env('CAPTURE_SITE_KEY', ''),
         'secret_key' => env('CAPTURE_SERVER_SIDE_KEY', ''),
         'bypass' => env('RECAPTCHA_BYPASS', false),
+        'ca_bundle' => env('RECAPTCHA_CA_BUNDLE', ''),
     ],
 
     'google_analytics' => [

@@ -5,10 +5,6 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Route;
 
-http_response_code(410);
-header('Cache-Control: no-store');
-exit('Web maintenance is disabled. Use the approved administrative deployment process.');
-
 require __DIR__ . '/../vendor/autoload.php';
 
 $app = require_once __DIR__ . '/../bootstrap/app.php';
@@ -46,11 +42,84 @@ function maintenanceOtherAppAdminOk(string $envPath, string $sql, callable $isAl
     }
 }
 
+/**
+ * Verifies the reCAPTCHA token with Google. Fails closed on any error.
+ */
+function maintenanceCaptchaOk(string $response, string $ip): bool
+{
+    $secret = (string) config('services.recaptcha.secret_key');
+    if ($secret === '' || $response === '') {
+        return false;
+    }
+    try {
+        $request = \Illuminate\Support\Facades\Http::asForm()->timeout(10);
+        $caBundle = (string) (config('services.recaptcha.ca_bundle') ?: env('RECAPTCHA_CA_BUNDLE', ''));
+        if ($caBundle !== '' && is_file($caBundle)) {
+            $request = $request->withOptions(['verify' => $caBundle]);
+        }
+        $result = $request->post('https://www.google.com/recaptcha/api/siteverify', [
+            'secret' => $secret,
+            'response' => $response,
+            'remoteip' => $ip,
+        ])->json();
+
+        return is_array($result) && ($result['success'] ?? false) === true;
+    } catch (\Throwable $error) {
+        \Illuminate\Support\Facades\Log::warning('Maintenance page reCAPTCHA check failed', ['error' => $error->getMessage()]);
+        return false;
+    }
+}
+
+function maintenanceCodeHash(string $code, string $challenge): string
+{
+    return hash_hmac('sha256', $challenge . ':' . $code, (string) config('app.key'));
+}
+
+/**
+ * Emails a fresh 6-digit code and returns the pending challenge to keep in the session,
+ * or ['error' => ...] when the code could not be sent. Only the HMAC of the code is stored.
+ */
+function maintenanceDeliverCode(string $email, int $adminId, string $siteName): array
+{
+    $sendKey = 'maint_code_sends:' . sha1($email);
+    $sends = (int) \Illuminate\Support\Facades\Cache::get($sendKey, 0);
+    if ($sends >= 5) {
+        return ['error' => 'Too many codes were requested for this account. Try again later.'];
+    }
+    $challenge = bin2hex(random_bytes(16));
+    $code = (string) random_int(100000, 999999);
+    try {
+        $text = "Your {$siteName} maintenance sign-in code is {$code}. It expires in 10 minutes.\n\nIf you did not try to sign in, ignore this email and change your admin password.";
+        $sent = app(\App\Services\AzureMailService::class)->sendEmail(
+            (string) (env('NO_REPLY_EMAIL') ?: env('FROM_EMAIL', env('MAIL_FROM_ADDRESS', ''))),
+            $email,
+            $siteName . ' maintenance sign-in code',
+            '<p>' . e($text) . '</p>'
+        );
+    } catch (\Throwable $error) {
+        \Illuminate\Support\Facades\Log::error('Maintenance sign-in code email failed', ['error' => $error->getMessage()]);
+        $sent = false;
+    }
+    if (!$sent) {
+        return ['error' => 'We could not send the sign-in code. Check the mail configuration and try again.'];
+    }
+    \Illuminate\Support\Facades\Cache::put($sendKey, $sends + 1, now()->addHour());
+
+    return [
+        'challenge' => $challenge,
+        'admin_id' => $adminId,
+        'email' => $email,
+        'hash' => maintenanceCodeHash($code, $challenge),
+        'expires' => time() + 600,
+        'sent_at' => time(),
+        'attempts' => 0,
+    ];
+}
+
 // ---------------------------------------------------------------------------
 // Access guard: this page runs migrations, git pulls and cache rebuilds, so it
 // must never be reachable anonymously. Sign in with an active admin-panel
-// account (same login as /admin) — no terminal or .env change needed. A long
-// MAINTENANCE_TOOL_TOKEN in .env (?token=...) also works as a fallback.
+// account (same login as /admin) — no terminal or .env change needed. Each sign-in also needs a one-time code emailed to the admin.
 // ---------------------------------------------------------------------------
 header('X-Robots-Tag: noindex, nofollow');
 header('Cache-Control: no-store');
@@ -64,11 +133,8 @@ session_set_cookie_params([
     'httponly' => true,
     'samesite' => 'Strict',
 ]);
-session_start();
+session_start(['use_strict_mode' => true]);
 
-$maintenanceToken = (string) (config('app.maintenance_token') ?: getenv('MAINTENANCE_TOOL_TOKEN') ?: '');
-$suppliedToken = (string) ($_POST['maintenance_token'] ?? $_GET['token'] ?? '');
-$tokenValid = strlen($maintenanceToken) >= 32 && $suppliedToken !== '' && hash_equals($maintenanceToken, $suppliedToken);
 $clientIp = (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
 $loginError = '';
 
@@ -79,64 +145,166 @@ if (isset($_GET['logout'])) {
     exit;
 }
 
-if (($_POST['maint_login'] ?? '') === '1') {
-    $attemptKey = 'maint_login_attempts:' . sha1($clientIp);
-    $attempts = (int) \Illuminate\Support\Facades\Cache::get($attemptKey, 0);
-    if ($attempts >= 5) {
-        $loginError = 'Too many failed sign-in attempts. Try again in 15 minutes.';
+if (isset($_GET['cancel'])) {
+    unset($_SESSION['maint_pending']);
+    header('Location: ' . strtok((string) ($_SERVER['REQUEST_URI'] ?? ''), '?'));
+    exit;
+}
+
+// Every form POST (sign-in, code, resend, actions) must echo the session CSRF token.
+$isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
+$csrfToken = (string) ($_SESSION['maint_csrf'] ?? '');
+if ($isPost && ($csrfToken === '' || !hash_equals($csrfToken, (string) ($_POST['maint_csrf'] ?? '')))) {
+    http_response_code(419);
+    echo 'Session expired. Reload the page and try again.';
+    exit;
+}
+
+$ipKey = 'maint_login_attempts:' . sha1($clientIp);
+$attempts = (int) \Illuminate\Support\Facades\Cache::get($ipKey, 0);
+$lockedOut = $attempts >= 5;
+$pending = $_SESSION['maint_pending'] ?? null;
+if (!is_array($pending) || (int) ($pending['expires'] ?? 0) <= time()) {
+    unset($_SESSION['maint_pending']);
+    $pending = null;
+}
+$loginNotice = '';
+$countFailure = true;
+
+if ($isPost && $lockedOut) {
+    $loginError = 'Too many failed attempts. Try again in 15 minutes.';
+} elseif ($isPost && $pending === null && ($_POST['maint_step'] ?? '') === 'login') {
+    // Step 1: reCAPTCHA, then password. A valid password only starts the email-code step.
+    $email = strtolower(trim((string) ($_POST['email'] ?? '')));
+    $password = (string) ($_POST['password'] ?? '');
+    if (!maintenanceCaptchaOk((string) ($_POST['g-recaptcha-response'] ?? ''), $clientIp)) {
+        $loginError = 'Complete the reCAPTCHA check and try again.';
     } else {
-        $email = strtolower(trim((string) ($_POST['email'] ?? '')));
-        $admin = $email !== '' ? \App\Models\Admin::query()->whereRaw('LOWER(email) = ?', [$email])->first() : null;
-        $ok = $admin
-            && $admin->isActive()
-            && \Illuminate\Support\Facades\Hash::check((string) ($_POST['password'] ?? ''), (string) $admin->password);
+        $localAdmin = $email !== '' ? \App\Models\Admin::query()->whereRaw('LOWER(email) = ?', [$email])->first() : null;
+        $localOk = $localAdmin
+            && $localAdmin->isActive()
+            && \Illuminate\Support\Facades\Hash::check($password, (string) $localAdmin->password);
         // Store admin accounts can use the same login.
-        $ok = $ok || maintenanceOtherAppAdminOk(dirname(__DIR__) . '/store/.env',
+        $ok = $localOk || maintenanceOtherAppAdminOk(dirname(__DIR__) . '/store/.env',
             'SELECT id, password, role, status FROM users WHERE LOWER(email) = ? LIMIT 1',
             fn (array $row): bool => in_array((string) $row['role'], ['admin', 'super_admin'], true) && strtolower((string) ($row['status'] ?? 'active')) === 'active',
-            $email, (string) ($_POST['password'] ?? ''));
-        if ($ok) {
-            \Illuminate\Support\Facades\Cache::forget($attemptKey);
-            session_regenerate_id(true);
-            $_SESSION['maint_admin_id'] = $admin ? (int) $admin->id : -1;
-            $_SESSION['maint_csrf'] = bin2hex(random_bytes(32));
-            $_SESSION['maint_expires'] = time() + 3600;
-            \Illuminate\Support\Facades\Log::warning('Maintenance page sign-in', ['email' => $email, 'ip' => $clientIp]);
-            header('Location: ' . strtok((string) ($_SERVER['REQUEST_URI'] ?? ''), '?'));
-            exit;
+            $email, $password);
+        if (!$ok) {
+            $loginError = 'Invalid credentials or not an admin account.';
+        } else {
+            $result = maintenanceDeliverCode($email, $localOk ? (int) $localAdmin->id : -1, 'Armely Admin');
+            if (isset($result['error'])) {
+                $loginError = $result['error'];
+            } else {
+                $_SESSION['maint_pending'] = $result;
+                $loginNotice = 'For your security, a 6-digit code was emailed to you.';
+            }
         }
-        \Illuminate\Support\Facades\Cache::put($attemptKey, $attempts + 1, now()->addMinutes(15));
-        $loginError = 'Invalid credentials or not an admin account.';
     }
+} elseif ($isPost && $pending !== null && ($_POST['maint_step'] ?? '') === 'verify') {
+    // Step 2: the emailed code. Only an HMAC of the code is kept in the session.
+    $typed = (string) preg_replace('/\D/', '', (string) ($_POST['code'] ?? ''));
+    if (strlen($typed) === 6 && hash_equals((string) $pending['hash'], maintenanceCodeHash($typed, (string) $pending['challenge']))) {
+        unset($_SESSION['maint_pending']);
+        \Illuminate\Support\Facades\Cache::forget($ipKey);
+        session_regenerate_id(true);
+        $_SESSION['maint_admin_id'] = (int) $pending['admin_id'];
+        $_SESSION['maint_csrf'] = bin2hex(random_bytes(32));
+        $_SESSION['maint_expires'] = time() + 1800;
+        \Illuminate\Support\Facades\Log::warning('Maintenance page sign-in', ['email' => $pending['email'], 'ip' => $clientIp]);
+        header('Location: ' . strtok((string) ($_SERVER['REQUEST_URI'] ?? ''), '?'));
+        exit;
+    }
+    $pending['attempts'] = (int) $pending['attempts'] + 1;
+    \Illuminate\Support\Facades\Log::warning('Maintenance page wrong sign-in code', ['email' => $pending['email'], 'ip' => $clientIp]);
+    if ($pending['attempts'] >= 5) {
+        unset($_SESSION['maint_pending']);
+        $loginError = 'Too many incorrect codes. Sign in again.';
+    } else {
+        $_SESSION['maint_pending'] = $pending;
+        $loginError = 'The code is incorrect.';
+    }
+} elseif ($isPost && $pending !== null && ($_POST['maint_step'] ?? '') === 'resend') {
+    if (time() - (int) $pending['sent_at'] < 60) {
+        $loginError = 'Wait a minute before requesting another code.';
+        $countFailure = false;
+    } else {
+        $result = maintenanceDeliverCode((string) $pending['email'], (int) $pending['admin_id'], 'Armely Admin');
+        if (isset($result['error'])) {
+            $loginError = $result['error'];
+        } else {
+            $_SESSION['maint_pending'] = $result;
+            $loginNotice = 'A new 6-digit code was emailed to you.';
+        }
+    }
+}
+
+if ($loginError !== '' && $countFailure && !$lockedOut) {
+    \Illuminate\Support\Facades\Cache::put($ipKey, $attempts + 1, now()->addMinutes(15));
 }
 
 $sessionValid = !empty($_SESSION['maint_admin_id']) && (int) ($_SESSION['maint_expires'] ?? 0) > time();
 if ($sessionValid) {
-    $_SESSION['maint_expires'] = time() + 3600;
+    $_SESSION['maint_expires'] = time() + 1800;
 }
 
-if (!$tokenValid && !$sessionValid) {
+if (!$sessionValid) {
     http_response_code(401);
-    $safeError = htmlspecialchars($loginError, ENT_QUOTES, 'UTF-8');
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Maintenance sign-in</title>'
-        . '<style>body{font-family:Segoe UI,Arial,sans-serif;background:#f4f7fb;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}'
-        . 'form{background:#fff;padding:28px;border-radius:12px;border:1px solid #dbe5f3;width:320px}h1{font-size:19px;margin:0 0 16px;color:#1e3a6e}'
-        . 'input{width:100%;box-sizing:border-box;padding:10px;margin:0 0 12px;border:1px solid #cbd5e1;border-radius:8px}button{width:100%;padding:11px;background:#2F5597;color:#fff;border:0;border-radius:8px;font-weight:600;cursor:pointer}'
-        . '.err{color:#b91c1c;font-size:13px;margin:0 0 12px}</style></head><body>'
-        . '<form method="post"><h1>Site maintenance sign-in</h1>'
-        . ($safeError !== '' ? '<p class="err">' . $safeError . '</p>' : '')
-        . '<input type="hidden" name="maint_login" value="1">'
-        . '<input type="email" name="email" placeholder="Admin email" required autocomplete="username">'
-        . '<input type="password" name="password" placeholder="Password" required autocomplete="current-password">'
-        . '<button type="submit">Sign in</button></form></body></html>';
-    exit;
-}
+    if ($lockedOut && $loginError === '') {
+        $loginError = 'Too many failed attempts. Try again in 15 minutes.';
+    }
+    $siteKey = (string) config('services.recaptcha.site_key');
+    if ($siteKey === '' && $loginError === '') {
+        $loginError = 'reCAPTCHA is not configured, so sign-in is disabled.';
+    }
+    if (($_SESSION['maint_csrf'] ?? '') === '') {
+        $_SESSION['maint_csrf'] = bin2hex(random_bytes(32));
+    }
+    $e = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+    $csrf = $e((string) $_SESSION['maint_csrf']);
+    $errorHtml = $loginError !== '' ? '<p class="err">' . $e($loginError) . '</p>' : '';
+    $noticeHtml = $loginNotice !== '' ? '<p class="notice">' . $e($loginNotice) . '</p>' : '';
 
-// Signed-in sessions must echo the per-session CSRF token on every action.
-if ($sessionValid && !$tokenValid && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
-    && !hash_equals((string) ($_SESSION['maint_csrf'] ?? ''), (string) ($_POST['maint_csrf'] ?? ''))) {
-    http_response_code(419);
-    echo 'Session expired. Reload the page and try again.';
+    if ($pending !== null && !$lockedOut) {
+        $masked = $e((string) preg_replace('/(^.).*(@.*$)/', '$1***$2', (string) $pending['email']));
+        $body = '<h1>Enter your code</h1>'
+            . '<p class="hint">We emailed a 6-digit code to ' . $masked . '. It expires in 10 minutes.</p>'
+            . $noticeHtml . $errorHtml
+            . '<form method="post">'
+            . '<input type="hidden" name="maint_csrf" value="' . $csrf . '">'
+            . '<input type="hidden" name="maint_step" value="verify">'
+            . '<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code" required autofocus>'
+            . '<button type="submit">Verify and sign in</button></form>'
+            . '<form method="post">'
+            . '<input type="hidden" name="maint_csrf" value="' . $csrf . '">'
+            . '<input type="hidden" name="maint_step" value="resend">'
+            . '<button type="submit" class="secondary">Resend code</button></form>'
+            . '<p class="links"><a href="?cancel=1">Use a different account</a></p>';
+    } elseif ($lockedOut || $siteKey === '') {
+        $body = '<h1>Sign-in unavailable</h1>' . $errorHtml;
+    } else {
+        $body = '<h1>Site maintenance sign-in</h1>'
+            . '<p class="hint">A one-time code is emailed to the admin account on every sign-in.</p>'
+            . $errorHtml
+            . '<form method="post">'
+            . '<input type="hidden" name="maint_csrf" value="' . $csrf . '">'
+            . '<input type="hidden" name="maint_step" value="login">'
+            . '<input type="email" name="email" placeholder="Admin email" required autocomplete="username">'
+            . '<input type="password" name="password" placeholder="Password" required autocomplete="current-password">'
+            . '<div class="g-recaptcha" data-sitekey="' . $e($siteKey) . '"></div>'
+            . '<button type="submit">Continue</button></form>';
+    }
+
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Site maintenance sign-in</title>'
+        . '<script src="https://www.google.com/recaptcha/api.js" async defer></script>'
+        . '<style>body{font-family:Segoe UI,Arial,sans-serif;background:#f4f7fb;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}'
+        . '.card{background:#fff;padding:28px;border-radius:12px;border:1px solid #dbe5f3;width:340px}h1{font-size:19px;margin:0 0 12px;color:#1e3a6e}'
+        . 'input{width:100%;box-sizing:border-box;padding:10px;margin:0 0 12px;border:1px solid #cbd5e1;border-radius:8px}'
+        . 'button{width:100%;padding:11px;background:#2F5597;color:#fff;border:0;border-radius:8px;font-weight:600;cursor:pointer;margin-bottom:8px}'
+        . 'button.secondary{background:#e2e8f0;color:#1e3a6e}form{margin:0}.g-recaptcha{margin-bottom:12px}'
+        . '.err{color:#b91c1c;font-size:13px;margin:0 0 12px}.notice{color:#166534;font-size:13px;margin:0 0 12px}'
+        . '.hint{color:#475569;font-size:13px;margin:0 0 14px}.links{font-size:13px;text-align:center;margin:12px 0 0}</style></head>'
+        . '<body><div class="card">' . $body . '</div></body></html>';
     exit;
 }
 $maintCsrf = (string) ($_SESSION['maint_csrf'] ?? '');
@@ -707,7 +875,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       <p class="notice">Frontend build works only if this server has Node.js, npm, and installed node_modules for the main app. If not, build locally and upload public/build.</p>
 
       <form method="post">
-        <input type="hidden" name="maintenance_token" value="<?= htmlspecialchars($suppliedToken, ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="maint_csrf" value="<?= htmlspecialchars($maintCsrf, ENT_QUOTES, 'UTF-8') ?>">
         <div class="actions">
           <?php foreach ($actions as $key => $action): ?>

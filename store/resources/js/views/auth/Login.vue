@@ -223,6 +223,11 @@ const handleLogin = async () => {
     return
   }
 
+  if (!captchaToken.value) {
+    toastStore.addToast('Please complete reCAPTCHA verification', 'warning')
+    return
+  }
+
   loading.value = true
   try {
     const result = await authStore.login({ email: email.value, password: password.value, remember: rememberMe.value, captchaToken: captchaToken.value })
@@ -230,15 +235,18 @@ const handleLogin = async () => {
       cartStore.mergeGuestCartIntoCurrentUser()
       showResendActivation.value = false
       pendingApproval.value = false
-      if (result.restricted) {
-        toastStore.addToast(result.message || 'Your account is restricted. You have read-only access.', 'warning')
-        router.push({ name: 'account' })
+      if (result.restricted || authStore.isActivationPending) {
+        router.push({ name: 'account-pending' })
       } else {
         toastStore.addToast('Welcome back!', 'success')
         router.push(resolvePostLoginRoute())
       }
     } else {
       const reason = result.restrictionReason
+      if (reason === 'company_pending_review') {
+        router.push({ name: 'account-pending', query: { email: email.value } })
+        return
+      }
       if (reason === 'company_not_approved' || reason === 'user_not_active') {
         pendingApproval.value = true
         showResendActivation.value = false

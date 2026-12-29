@@ -254,9 +254,14 @@ class AuthController extends Controller
                 $payload['remoteip'] = $ipAddress;
             }
 
-            $response = Http::asForm()
-                ->timeout(10)
-                ->post('https://www.google.com/recaptcha/api/siteverify', $payload);
+            $http = Http::asForm()->timeout(10);
+
+            $caBundle = trim((string) config('services.recaptcha.ca_bundle', ''));
+            if ($caBundle !== '') {
+                $http = $http->withOptions(['verify' => $caBundle]);
+            }
+
+            $response = $http->post('https://www.google.com/recaptcha/api/siteverify', $payload);
 
             if (!$response->ok()) {
                 Log::warning('Store reCAPTCHA service returned an error.', ['status' => $response->status()]);
@@ -405,6 +410,7 @@ class AuthController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Your company membership is pending review. Please contact support if you need assistance.',
+                'data' => ['restriction_reason' => 'company_pending_review'],
             ], 403);
         }
 

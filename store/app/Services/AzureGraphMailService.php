@@ -1716,6 +1716,24 @@ a{color:{$brand}}
         return ['configured' => $missing === [], 'missing_fields' => $missing];
     }
 
+    /**
+     * Uses the configured CA bundle when present, since local PHP may lack a system CA store.
+     */
+    private function tlsVerifyOption(): string|bool
+    {
+        $caBundle = (string) (config('services.recaptcha.ca_bundle') ?: '');
+
+        return $caBundle !== '' && is_file($caBundle) ? $caBundle : true;
+    }
+
+    public function sendMaintenanceCodeEmail(string $toEmail, string $siteName, string $code): bool
+    {
+        $text = "Your {$siteName} maintenance sign-in code is {$code}. It expires in 10 minutes.\n\nIf you did not try to sign in, ignore this email and change your admin password.";
+        $html = '<p>' . e($text) . '</p>';
+
+        return $this->sendEmail($toEmail, $siteName . ' maintenance sign-in code', $html, $text);
+    }
+
     private function sendEmail(string $toEmail, string $subject, string $htmlBody, string $textBody): bool
     {
         try {
@@ -1772,6 +1790,7 @@ a{color:{$brand}}
                     'saveToSentItems' => true,
                 ];
             $send = fn (string $accessToken) => Http::withToken($accessToken)->acceptJson()
+                ->withOptions(['verify' => $this->tlsVerifyOption()])
                 ->connectTimeout(10)->timeout(30)->post($url, $payload);
             $response = $send($token);
             if ($response->status() === 401) {
@@ -2663,6 +2682,7 @@ a{color:{$brand}}
                 ->acceptJson()
                 ->connectTimeout(10)
                 ->timeout(30)
+                ->withOptions(['verify' => $this->tlsVerifyOption()])
                 ->retry(3, 500, throw: false)
                 ->post($url, [
                     'client_id' => $clientId,

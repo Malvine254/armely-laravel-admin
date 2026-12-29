@@ -209,7 +209,7 @@ const cookieForm = reactive({
 })
 
 const showRestrictedBanner = computed(() => {
-  const hiddenRoutes = ['login', 'register', 'admin-login']
+  const hiddenRoutes = ['login', 'register', 'admin-login', 'account-pending']
   return authStore.isAuthenticated && authStore.isRestricted && !hiddenRoutes.includes(route.name)
 })
 
@@ -233,7 +233,7 @@ const isImpersonating = computed(() => {
 
 const showStoreFooter = computed(() => {
   const routeName = String(route.name || '')
-  return !routeName.startsWith('admin-') && routeName !== 'admin-login' && routeName !== 'messages'
+  return !routeName.startsWith('admin-') && routeName !== 'admin-login' && routeName !== 'messages' && routeName !== 'account-pending'
 })
 
 const isMessagesRoute = computed(() => String(route.name || '') === 'messages')

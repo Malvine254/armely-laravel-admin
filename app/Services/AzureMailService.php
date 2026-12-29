@@ -13,7 +13,8 @@ class AzureMailService
 
     public function __construct(?Client $http = null)
     {
-        $this->http = $http ?? new Client(['timeout' => 15]);
+        $caBundle = (string) env('RECAPTCHA_CA_BUNDLE', '');
+        $this->http = $http ?? new Client(['timeout' => 15, 'verify' => $caBundle !== '' && is_file($caBundle) ? $caBundle : true]);
     }
 
     /**
