@@ -203,21 +203,6 @@ class AzureMailService
             return false;
         }
 
-        $disposableDomains = [
-            'mailinator.com',
-            'tempmail.com',
-            'guerrillamail.com',
-            '10minutemail.com',
-            'yopmail.com',
-            'trashmail.com',
-            'sharklasers.com',
-            'dispostable.com',
-        ];
-
-        if (in_array($domain, $disposableDomains, true)) {
-            return false;
-        }
-
         $verifyDns = (bool) config('services.azure_mail.verify_dns', false);
         if ($verifyDns) {
             try {

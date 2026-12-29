@@ -5065,7 +5065,6 @@ $(document).ready(function() {
 
     // Job Applications Handlers
     const cvDownloadBase = "{{ url('/admin/career/cv') }}";
-    const cvStorageBase = "{{ asset('storage') }}";
     const cvDeleteBase = "{{ url('/admin/career/cv') }}";
     function buildCvPreview(app) {
         const cvValue = app.cv_path || app.cv || app.resume || '';
@@ -5076,23 +5075,8 @@ $(document).ready(function() {
 
         const downloadUrl = `${cvDownloadBase}/${app.id}`;
 
-        if (/^https?:\/\//i.test(cvValue)) {
-            return `<div class="cv-btns">` +
-                   `<a href="${cvValue}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary" title="View CV"><i class="fas fa-file-lines"></i></a>` +
-                   `<a href="${downloadUrl}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary" title="Download CV"><i class="fas fa-download"></i></a>` +
-                   `</div>`;
-        }
-
-        // Normalize stored value to a direct public URL
-        let cleaned = cvValue.replace(/^storage\//i, '').replace(/^public\//i, '');
-        if (!cleaned.startsWith('cv_uploads/')) {
-            cleaned = `cv_uploads/${cleaned}`;
-        }
-
-        const storageUrl = `${cvStorageBase}/${cleaned}`;
-
          return `<div class="cv-btns">` +
-             `<a href="${storageUrl}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary" title="View CV"><i class="fas fa-file-lines"></i></a>` +
+             `<a href="${downloadUrl}?inline=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary" title="View CV"><i class="fas fa-file-lines"></i></a>` +
              `<a href="${downloadUrl}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary" title="Download CV"><i class="fas fa-download"></i></a>` +
              `</div>`;
     }

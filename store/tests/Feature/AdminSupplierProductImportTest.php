@@ -9,7 +9,6 @@ use App\Services\TDSynnexService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Queue;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Mockery;
 use Tests\TestCase;
@@ -20,8 +19,6 @@ class AdminSupplierProductImportTest extends TestCase
     {
         parent::setUp();
         $this->withoutMiddleware(EnsureUserIsActive::class);
-        DB::connection()->getPdo()->sqliteCreateFunction('JSON_UNQUOTE', static fn ($value) => $value, 1);
-
         Schema::create('users', function (Blueprint $table) {
             $table->id();
             $table->string('name');
@@ -83,6 +80,7 @@ class AdminSupplierProductImportTest extends TestCase
             $table->string('manufacturer')->nullable();
             $table->json('specifications')->nullable();
             $table->json('images')->nullable();
+            $table->timestamp('image_enrichment_attempted_at')->nullable();
             $table->timestamp('last_synced_at')->nullable();
             $table->timestamps();
         });
@@ -220,6 +218,7 @@ class AdminSupplierProductImportTest extends TestCase
 
     public function test_assortment_rebuild_keeps_pin_first_without_exceeding_limit(): void
     {
+        Queue::fake();
         config()->set('storefront.assortment_size', 2);
         config()->set('storefront.category_quotas', ['01' => 2]);
         foreach ([1, 2, 3] as $index) {

@@ -96,7 +96,7 @@ class MelaAiPageTest extends TestCase
     {
         $this->get(route('mela-meeting-assistant'))
             ->assertOk()
-            ->assertSee('https://www.youtube-nocookie.com/embed/etFEuJzx6cA?rel=0', false);
+            ->assertSee('https://www.youtube-nocookie.com/embed/gR2MbJz9mPc?rel=0', false);
     }
 
     public function test_security_documentation_page_and_footer_links_render(): void
@@ -110,6 +110,8 @@ class MelaAiPageTest extends TestCase
 
     public function test_security_documentation_request_route_validates_input(): void
     {
+        $this->prepareSecurityEventSchema();
+
         $this->postJson(route('mela.security.request'), [])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['name', 'email', 'g-recaptcha-response']);
@@ -120,6 +122,10 @@ class MelaAiPageTest extends TestCase
         $this->get(route('mela.security.download', ['id' => 1]))
             ->assertRedirect(route('mela.security'))
             ->assertSessionHasErrors('access');
+
+        $this->get(route('mela.security'))
+            ->assertOk()
+            ->assertSee('This download link is invalid or has expired. Please request a new one.');
     }
 
     private function prepareSchema(): void

@@ -14,9 +14,15 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
 
+        // Token-bearing unsubscribe links also support email one-click POSTs.
+        $middleware->validateCsrfTokens(except: ['newsletter/unsubscribe/*']);
+
         $middleware->alias([
             'admin' => \App\Http\Middleware\AdminMiddleware::class,
             'admin.api' => \App\Http\Middleware\AdminApiMiddleware::class,
+            'protect-public-form' => \App\Http\Middleware\ProtectPublicForm::class,
+            'track-admin-session' => \App\Http\Middleware\TrackAdminSession::class,
+            'restrict-security-ip' => \App\Http\Middleware\RestrictSecurityIp::class,
         ]);
 
         // Avoid request blocking in local/dev when DB or geo lookups are unstable.

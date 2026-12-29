@@ -270,6 +270,22 @@
           <p class="text-xs font-semibold text-gray-400 uppercase tracking-wider">System</p>
         </div>
         <router-link
+          v-if="authStore.user?.role === 'super_admin'"
+          :to="{ name: 'admin-security-events' }"
+          title="Security events"
+          :class="[
+            'flex items-center px-6 py-3 border-l-4 transition',
+            isActive('security')
+              ? 'bg-[#2F5597]/10 border-[#2F5597] text-[#2F5597] font-semibold'
+              : 'border-transparent hover:bg-gray-50 hover:border-[#2F5597]/50 text-gray-700'
+          ]"
+        >
+          <svg class="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z" />
+          </svg>
+          <span>Security Events</span>
+        </router-link>
+        <router-link
           :to="{ name: 'admin-settings' }"
           title="Settings"
           :class="[

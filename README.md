@@ -56,8 +56,8 @@ Ad hoc PHP diagnostics and one-off verification scripts should live in `test_php
 - Admin case-study and white-paper downloads use their original authenticated endpoints. Content mutations again trigger `ReindexMelaKnowledgeAfterContentChange`.
 - The original Mela admin URLs are restored: `/admin/mela/knowledge` returns status JSON and `/admin/mela/knowledge/manage` serves the dashboard. `/admin/mela/knowledge/status` remains a compatible status alias.
 - Restored public URLs include tokenized `/job-board/{publicToken}`, `/mela`, Mela help, and the original security-documentation URLs. Legacy signed download URLs are served directly rather than redirected so signatures remain valid.
-- Run `php vendor/bin/phpunit tests/Feature/RouteRegistrationTest.php` to check literal named-route references across application views/controllers, restored URLs, admin authentication, shared layout rendering, and automatic-index middleware registration.
-- `tests/Feature/AdminPageSmokeTest.php` requests each admin landing page with an authenticated admin and a profile photo. The dashboard case requires MySQL and is explicitly skipped on SQLite because existing dashboard queries use `STR_TO_DATE`.
+- Route registration and admin-page smoke tests require the isolated MySQL test setup described in `docs/security/SECURITY_TEST_RESULTS.md`. They must not be run against an existing application database.
+- `tests/Feature/AdminPageSmokeTest.php` requests each admin landing page with an authenticated admin and a profile photo, including the MySQL-specific dashboard case.
 
 ## Public client directory
 

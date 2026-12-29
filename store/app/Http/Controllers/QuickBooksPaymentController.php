@@ -22,6 +22,17 @@ class QuickBooksPaymentController extends Controller
             ->where('invoice_number', $invoiceNumber)
             ->firstOrFail();
 
+        if (!$invoice->isPayable()) {
+            return response()->json(['success' => false, 'message' => 'This invoice is not payable.'], 422);
+        }
+
+        if ($this->combinedInvoiceHasExpiredOrInvalidSources($invoice, (int) $user->id)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This combined invoice has an expired quote or unverifiable source. Please contact support.',
+            ], 422);
+        }
+
         $quoteMapByOrderNumber = $this->getInvoiceQuoteMap($user->id, collect([$invoice]));
         $quote = $quoteMapByOrderNumber[(string) ($invoice->order_number ?? '')] ?? null;
         if ($this->isQuoteExpiredForPayment($quote)) {
@@ -33,13 +44,6 @@ class QuickBooksPaymentController extends Controller
                 'success' => false,
                 'message' => 'This quote has expired for payment. Re-open the quote and submit it for approval again.',
             ], 422);
-        }
-
-        if ($invoice->status === 'paid') {
-            return response()->json([
-                'success' => false,
-                'message' => 'Invoice is already paid.',
-            ], 400);
         }
 
         try {
@@ -81,19 +85,23 @@ class QuickBooksPaymentController extends Controller
             ], 404);
         }
 
-        $payable = $invoices->filter(function (Invoice $invoice) {
-            if ($invoice->status === 'paid') {
-                return false;
-            }
-
-            return max(0, (float) $invoice->total_amount - (float) $invoice->paid_amount) > 0;
-        })->values();
+        $blocked = $invoices->reject(fn (Invoice $invoice) => $invoice->isPayable())
+            ->pluck('invoice_number')->values()->all();
+        if ($blocked !== []) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Some selected invoices are not payable.',
+                'data' => ['blocked_invoice_numbers' => $blocked],
+            ], 422);
+        }
+        $payable = $invoices->values();
 
         $quoteMapByOrderNumber = $this->getInvoiceQuoteMap($user->id, $payable);
         $blockedInvoices = $payable
             ->filter(function (Invoice $invoice) use ($quoteMapByOrderNumber) {
                 $quote = $quoteMapByOrderNumber[(string) ($invoice->order_number ?? '')] ?? null;
-                return $this->isQuoteExpiredForPayment($quote);
+                return $this->isQuoteExpiredForPayment($quote)
+                    || $this->combinedInvoiceHasExpiredOrInvalidSources($invoice, (int) $invoice->user_id);
             })
             ->pluck('invoice_number')
             ->values()
@@ -102,7 +110,7 @@ class QuickBooksPaymentController extends Controller
         if (!empty($blockedInvoices)) {
             return response()->json([
                 'success' => false,
-                'message' => 'Some invoices are linked to expired approved quotes. Re-open those quotes and submit for approval again.',
+                'message' => 'Some invoices have expired quotes or unverifiable sources. Please contact support.',
                 'data' => ['blocked_invoice_numbers' => $blockedInvoices],
             ], 422);
         }
@@ -200,6 +208,89 @@ class QuickBooksPaymentController extends Controller
         return $quote->status === 'approved'
             && $quote->expires_at
             && $quote->expires_at->isPast();
+    }
+
+    private function combinedInvoiceHasExpiredOrInvalidSources(Invoice $invoice, int $userId): bool
+    {
+        $rootRaw = is_array($invoice->raw_data) ? $invoice->raw_data : [];
+        if (($rootRaw['source'] ?? null) !== 'combined-invoice'
+            && !str_starts_with((string) $invoice->invoice_number, 'COMBINED-')) {
+            return false;
+        }
+
+        $pending = [$invoice];
+        $visited = [];
+        $sourceOrders = [];
+
+        while ($pending !== []) {
+            $current = array_pop($pending);
+            $number = (string) $current->invoice_number;
+            if (isset($visited[$number]) || count($visited) >= 1000) {
+                return true;
+            }
+            $visited[$number] = true;
+            $raw = is_array($current->raw_data) ? $current->raw_data : [];
+            $combined = ($raw['source'] ?? null) === 'combined-invoice'
+                || str_starts_with($number, 'COMBINED-');
+
+            if (!$combined) {
+                if ($current->order_number) {
+                    $sourceOrders[] = (string) $current->order_number;
+                }
+                continue;
+            }
+
+            $numbers = $raw['source_invoice_numbers'] ?? null;
+            if ($current->order_number || !is_array($numbers) || !array_is_list($numbers)
+                || count($numbers) < 2 || count($numbers) > 1000 - count($visited) - count($pending)) {
+                return true;
+            }
+            foreach ($numbers as $sourceNumber) {
+                if (!is_string($sourceNumber) || trim($sourceNumber) === '') {
+                    return true;
+                }
+            }
+            if (count($numbers) !== count(array_unique($numbers))) {
+                return true;
+            }
+            $sources = Invoice::where('user_id', $userId)
+                ->whereIn('invoice_number', $numbers)
+                ->get()
+                ->keyBy('invoice_number');
+            if ($sources->count() !== count($numbers)) {
+                return true;
+            }
+            foreach ($numbers as $sourceNumber) {
+                $source = $sources->get($sourceNumber);
+                $sourceRaw = $source && is_array($source->raw_data) ? $source->raw_data : [];
+                if (!$source || $source->status !== 'merged'
+                    || ($sourceRaw['merged_into_invoice_number'] ?? null) !== $number) {
+                    return true;
+                }
+                $pending[] = $source;
+            }
+        }
+
+        if ($sourceOrders === []) {
+            return false;
+        }
+
+        $sourceOrders = array_values(array_unique($sourceOrders));
+        $orders = Order::where('user_id', $userId)->whereIn('order_number', $sourceOrders)->get();
+        if ($orders->count() !== count($sourceOrders)) {
+            return true;
+        }
+        foreach ($orders as $order) {
+            if (!$order->quote_id) {
+                continue;
+            }
+            $quote = Quote::where('user_id', $userId)->where('quote_id', $order->quote_id)->first();
+            if (!$quote || $this->isQuoteExpiredForPayment($quote)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function getInvoiceQuoteMap($userId, $invoices): array

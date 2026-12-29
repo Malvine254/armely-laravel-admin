@@ -7,6 +7,7 @@ use App\Services\AzureMailService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use Torann\GeoIP\Facades\GeoIP;
 
 class DataReadinessLeadController extends Controller
@@ -22,9 +23,18 @@ class DataReadinessLeadController extends Controller
             'email' => 'required|email:rfc,dns,filter|max:255',
             'company' => 'nullable|string|max:255',
             'role' => 'nullable|string|max:255',
-            'score' => 'required|integer',
-            'pScores' => 'required|array',
+            'score' => 'required|integer|min:0|max:360',
+            'pScores' => 'required|array|list|size:5',
+            'pScores.0' => 'required|integer|min:0|max:6',
+            'pScores.1' => 'required|integer|min:0|max:6',
+            'pScores.2' => 'required|integer|min:0|max:6',
+            'pScores.3' => 'required|integer|min:0|max:6',
+            'pScores.4' => 'required|integer|min:0|max:12',
         ]);
+
+        if ((int) $validated['score'] !== array_sum($validated['pScores']) * 10) {
+            throw ValidationException::withMessages(['score' => 'The assessment score does not match the dimension scores.']);
+        }
 
         $validated['email'] = AzureMailService::normalizeEmail((string) $validated['email']);
         if (!AzureMailService::isDeliverableEmail($validated['email'])) {

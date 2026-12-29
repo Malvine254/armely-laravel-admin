@@ -8,6 +8,12 @@ use Tests\TestCase;
 
 class TDSynnexOrderResponseTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config()->set('tdsynnex.allow_submit_po', true);
+    }
+
     public function test_root_order_response_exposes_supplier_order_number(): void
     {
         config()->set('tdsynnex.price_availability.customer_no', 'customer');

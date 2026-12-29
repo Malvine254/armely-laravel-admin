@@ -42,7 +42,7 @@ class CareerController extends Controller
     }
 
     // Stream a CV file for a given application
-    public function downloadCv($id)
+    public function downloadCv(Request $request, $id)
     {
         $application = JobApplication::findOrFail($id);
 
@@ -52,15 +52,28 @@ class CareerController extends Controller
         }
 
         // Normalize stored value to match disk layout
+        if (str_contains($cvValue, '..')) {
+            abort(404);
+        }
         $path = ltrim(str_replace(['storage/', 'public/'], '', $cvValue), '/');
         if (!str_starts_with($path, 'cv_uploads/')) {
             $path = 'cv_uploads/' . $path;
         }
 
-        // Check common locations: storage disk, public/storage, public root
+        $headers = ['Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff'];
+        if (Storage::disk('local')->exists($path)) {
+            $fullPath = Storage::disk('local')->path($path);
+            return $request->boolean('inline')
+                ? response()->file($fullPath, $headers)
+                : response()->download($fullPath, null, $headers);
+        }
+
+        // Legacy locations remain readable by administrators until migration.
         if (Storage::disk('public')->exists($path)) {
             $fullPath = Storage::disk('public')->path($path);
-            return response()->download($fullPath);
+            return $request->boolean('inline')
+                ? response()->file($fullPath, $headers)
+                : response()->download($fullPath, null, $headers);
         }
 
         $publicStoragePath = public_path('storage/' . $path);
@@ -85,13 +98,19 @@ class CareerController extends Controller
         
         // Delete CV file if it exists
         if ($cvValue) {
+            if (str_contains($cvValue, '..')) {
+                abort(404);
+            }
             // Normalize stored value
             $path = ltrim(str_replace(['storage/', 'public/'], '', $cvValue), '/');
             if (!str_starts_with($path, 'cv_uploads/')) {
                 $path = 'cv_uploads/' . $path;
             }
 
-            // Try to delete from storage disk
+            if (Storage::disk('local')->exists($path)) {
+                Storage::disk('local')->delete($path);
+            }
+
             if (Storage::disk('public')->exists($path)) {
                 Storage::disk('public')->delete($path);
             }

@@ -120,14 +120,14 @@ class UserEmailPreferenceServiceTest extends TestCase
         $idempotencyKey = 'viewed:42:1:202608131400';
         $this->assertFalse($service->wasIdempotencyKeySent($idempotencyKey));
 
+        $migration = require database_path('migrations/2026_10_21_190000_widen_suppression_event_reason.php');
+        $migration->up();
         $service->markIdempotencyKeySent($user, $idempotencyKey, ['subscription_id' => 42]);
         $this->assertTrue($service->wasIdempotencyKeySent($idempotencyKey));
         $reason = \App\Models\SuppressionEvent::query()
             ->where('event_type', 'marketing_idempotency')->value('reason');
         $this->assertSame('idem:'.hash('sha256', $idempotencyKey), $reason);
         $this->assertSame(69, strlen($reason));
-        $migration = require database_path('migrations/2026_10_21_190000_widen_suppression_event_reason.php');
-        $migration->up();
         $this->assertTrue($service->wasIdempotencyKeySent($idempotencyKey));
         $migration->down();
         $this->assertTrue($service->wasIdempotencyKeySent($idempotencyKey));

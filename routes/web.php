@@ -30,9 +30,6 @@ use App\Http\Controllers\EventRegistrationController;
 use App\Http\Controllers\SitemapController;
 use App\Support\ServiceUrl;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Http;
-use GuzzleHttp\Psr7\Uri;
-use GuzzleHttp\Psr7\UriResolver;
 
 Route::get('/', [HomeController::class, 'index'])->name('home');
 Route::view('/mela-meeting-assistant/help', 'help.help')->name('help');
@@ -46,360 +43,9 @@ Route::get('/activate-account', function (Request $request) {
     return redirect()->to($target);
 })->name('store.activation.legacy.redirect');
 
-Route::get('/ui-responsiveness', function (\Illuminate\Http\Request $request) {
-    $url = trim((string) $request->query('url', ''));
-
-    return view('system.ui-responsiveness', [
-        'initialUrl' => $url,
-    ]);
-})->name('ui-responsiveness');
-Route::get('/ui-responsiveness/proxy-asset', function (Request $request) {
-    $rawUrl = trim((string) $request->query('url', ''));
-    $referer = trim((string) $request->query('referer', ''));
-
-    if ($rawUrl === '') {
-        return response('Missing url query parameter.', 422);
-    }
-
-    if (!preg_match('/^https?:\/\//i', $rawUrl)) {
-        return response('Only absolute http(s) URLs are allowed for assets.', 422);
-    }
-
-    if (!filter_var($rawUrl, FILTER_VALIDATE_URL)) {
-        return response('Invalid URL.', 422);
-    }
-
-    $sourceParts = parse_url($rawUrl);
-    $sourceScheme = (string) ($sourceParts['scheme'] ?? 'https');
-    $sourceHost = (string) ($sourceParts['host'] ?? '');
-    $sourcePort = isset($sourceParts['port']) ? ':' . $sourceParts['port'] : '';
-    $sourceOrigin = $sourceScheme . '://' . $sourceHost . $sourcePort;
-    $sourcePath = (string) ($sourceParts['path'] ?? '/');
-    $sourceDir = ($sourcePath === '' || str_ends_with($sourcePath, '/')) ? $sourcePath : dirname($sourcePath) . '/';
-    $proxyAssetEndpoint = $request->getSchemeAndHttpHost()
-        . route('ui-responsiveness.proxy-asset', [], false);
-
-    try {
-        $headers = [
-                'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-                'Accept' => '*/*',
-            ];
-
-        if (filter_var($referer, FILTER_VALIDATE_URL) && preg_match('/^https?:\/\//i', $referer)) {
-            $headers['Referer'] = $referer;
-        }
-
-        $upstream = Http::connectTimeout(6)
-            ->timeout(20)
-            ->retry(2, 150)
-            ->withHeaders($headers)
-            ->get($rawUrl);
-    } catch (\Throwable $exception) {
-        return response('Could not load asset URL: ' . $exception->getMessage(), 502);
-    }
-
-    if (!$upstream->successful()) {
-        return response('Upstream returned status ' . $upstream->status() . ' for asset request.', 502);
-    }
-
-    $contentType = strtolower((string) $upstream->header('Content-Type', 'application/octet-stream'));
-    $body = (string) $upstream->body();
-
-    if (str_contains($contentType, 'text/css')) {
-        $toAbsolute = function (string $candidate) use ($sourceScheme, $sourceOrigin, $sourceDir): string {
-            if (preg_match('/^https?:\/\//i', $candidate)) {
-                return $candidate;
-            }
-
-            if (str_starts_with($candidate, '//')) {
-                return $sourceScheme . ':' . $candidate;
-            }
-
-            if (str_starts_with($candidate, '/')) {
-                return $sourceOrigin . $candidate;
-            }
-
-            return $sourceOrigin . rtrim($sourceDir, '/') . '/' . ltrim($candidate, '/');
-        };
-
-        $body = preg_replace_callback(
-            '/url\((\s*["\']?)([^)"\']+)(["\']?\s*)\)/i',
-            function (array $matches) use ($toAbsolute, $rawUrl, $proxyAssetEndpoint): string {
-                $rawCandidate = trim($matches[2]);
-                if ($rawCandidate === '' || preg_match('/^(data:|blob:|javascript:|#)/i', $rawCandidate)) {
-                    return $matches[0];
-                }
-
-                $absolute = $toAbsolute($rawCandidate);
-                $absoluteHost = strtolower((string) (parse_url($absolute, PHP_URL_HOST) ?? ''));
-                if ($absoluteHost !== '') {
-                    $absolute = $proxyAssetEndpoint . '?' . http_build_query([
-                        'rev' => 2,
-                        'url' => $absolute,
-                        'referer' => $rawUrl,
-                    ]);
-                }
-
-                return 'url(' . $matches[1] . $absolute . $matches[3] . ')';
-            },
-            $body
-        ) ?? $body;
-    }
-
-    return response($body, $upstream->status(), [
-        'Content-Type' => $upstream->header('Content-Type', 'application/octet-stream'),
-        'Cache-Control' => 'public, max-age=600',
-    ]);
-})->name('ui-responsiveness.proxy-asset');
-Route::get('/ui-responsiveness/proxy', function (Request $request) {
-    $rawUrl = trim((string) $request->query('url', ''));
-
-    if ($rawUrl === '') {
-        return response('Missing url query parameter.', 422);
-    }
-
-    if (!preg_match('/^https?:\/\//i', $rawUrl)) {
-        $rawUrl = 'https://' . $rawUrl;
-    }
-
-    if (!filter_var($rawUrl, FILTER_VALIDATE_URL)) {
-        return response('Invalid URL.', 422);
-    }
-
-    try {
-        $upstream = Http::timeout(20)
-            ->withHeaders([
-                'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-                'Accept' => 'text/html,application/xhtml+xml',
-            ])
-            ->get($rawUrl);
-    } catch (\Throwable $exception) {
-        return response('Could not load URL: ' . $exception->getMessage(), 502);
-    }
-
-    if (!$upstream->successful()) {
-        return response('Upstream returned status ' . $upstream->status() . '.', 502);
-    }
-
-    $contentType = strtolower((string) $upstream->header('Content-Type', ''));
-    if (!str_contains($contentType, 'text/html') && !str_contains($contentType, 'application/xhtml+xml')) {
-        return response('Only HTML pages can be previewed.', 415);
-    }
-
-    $parts = parse_url($rawUrl);
-    $scheme = (string) ($parts['scheme'] ?? 'https');
-    $host = (string) ($parts['host'] ?? '');
-    $port = isset($parts['port']) ? ':' . $parts['port'] : '';
-    $origin = $scheme . '://' . $host . $port;
-    $path = (string) ($parts['path'] ?? '/');
-    $directory = ($path === '' || str_ends_with($path, '/')) ? $path : dirname($path);
-    $directory = '/' . trim((string) $directory, '/');
-    $directory = rtrim($directory, '/') . '/';
-    $baseHref = $origin . $directory;
-
-    $html = (string) $upstream->body();
-    $proxyAssetEndpoint = $request->getSchemeAndHttpHost()
-        . route('ui-responsiveness.proxy-asset', [], false);
-
-    $resolveUrl = static function (string $candidate) use ($rawUrl): string {
-        $candidate = html_entity_decode(trim($candidate), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-
-        if ($candidate === '' || preg_match('/^(?:data:|blob:|javascript:|mailto:|tel:|#)/i', $candidate)) {
-            return $candidate;
-        }
-
-        try {
-            return (string) UriResolver::resolve(new Uri($rawUrl), new Uri($candidate));
-        } catch (\Throwable $exception) {
-            return $candidate;
-        }
-    };
-
-    $proxyAssetUrl = static function (string $candidate) use ($resolveUrl, $rawUrl, $proxyAssetEndpoint): string {
-        $absolute = $resolveUrl($candidate);
-
-        if (!preg_match('/^https?:\/\//i', $absolute)) {
-            return $candidate;
-        }
-
-        return $proxyAssetEndpoint . '?' . http_build_query([
-            'rev' => 2,
-            'url' => $absolute,
-            'referer' => $rawUrl,
-        ]);
-    };
-
-    // A CSP copied from the upstream page describes its origin, not this local
-    // preview origin, and would consequently block the assets rewritten below.
-    $html = preg_replace(
-        '/<meta\b(?=[^>]*\bhttp-equiv\s*=\s*(["\'])?content-security-policy\1)[^>]*>/i',
-        '',
-        $html
-    ) ?? $html;
-
-    // Keep all browser-fetched assets on the preview origin. This handles both
-    // first-party files and third-party dependencies such as jQuery/CDN scripts.
-    $assetAttributes = [
-        'script' => ['src'],
-        'link' => ['href'],
-        'img' => ['src'],
-        'source' => ['src'],
-        'video' => ['src', 'poster'],
-        'audio' => ['src'],
-        'track' => ['src'],
-        'input' => ['src'],
-        'object' => ['data'],
-        'embed' => ['src'],
-    ];
-
-    foreach ($assetAttributes as $tag => $attributes) {
-        $html = preg_replace_callback(
-            '/<' . $tag . '\b[^>]*>/is',
-            static function (array $tagMatch) use ($attributes, $proxyAssetUrl): string {
-                $tagHtml = $tagMatch[0];
-
-                foreach ($attributes as $attribute) {
-                    $tagHtml = preg_replace_callback(
-                        '/(\s' . $attribute . '\s*=\s*)(["\'])(.*?)\2/is',
-                        static fn (array $attributeMatch): string => $attributeMatch[1]
-                            . $attributeMatch[2]
-                            . e($proxyAssetUrl($attributeMatch[3]))
-                            . $attributeMatch[2],
-                        $tagHtml
-                    ) ?? $tagHtml;
-                }
-
-                if (str_starts_with(strtolower($tagHtml), '<script')) {
-                    $isClassicExternalScript = preg_match('/\ssrc\s*=/i', $tagHtml)
-                        && !preg_match('/\stype\s*=\s*(["\'])module\1/i', $tagHtml);
-                    $isDependencyScript = preg_match(
-                        '/(?:jquery|bootstrap|popper|datatables|owl(?:\.|-|_)|slick|waypoints|counterup|magnific|datepicker|niceselect)/i',
-                        $tagHtml
-                    );
-
-                    // Async scripts execute as soon as their individual download
-                    // finishes. Dependency libraries must instead retain document
-                    // order (jQuery before its plugins, Popper before Bootstrap).
-                    if ($isClassicExternalScript && $isDependencyScript) {
-                        $tagHtml = preg_replace('/\sasync(?:\s*=\s*(["\']).*?\1)?/i', '', $tagHtml) ?? $tagHtml;
-                    }
-                }
-
-                return $tagHtml;
-            },
-            $html
-        ) ?? $html;
-    }
-
-    $html = preg_replace_callback(
-        '/(\ssrcset\s*=\s*)(["\'])(.*?)\2/is',
-        static function (array $matches) use ($proxyAssetUrl): string {
-            $candidates = preg_split('/\s*,\s*/', trim($matches[3])) ?: [];
-            $rewritten = array_map(static function (string $candidate) use ($proxyAssetUrl): string {
-                $parts = preg_split('/\s+/', trim($candidate), 2);
-                return e($proxyAssetUrl($parts[0])) . (isset($parts[1]) ? ' ' . $parts[1] : '');
-            }, $candidates);
-
-            return $matches[1] . $matches[2] . implode(', ', $rewritten) . $matches[2];
-        },
-        $html
-    ) ?? $html;
-
-    $runtimeProxyConfig = json_encode([
-        'endpoint' => $proxyAssetEndpoint,
-        'revision' => 2,
-        'sourceUrl' => $rawUrl,
-    ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
-
-    $runtimeProxyScript = <<<'HTML'
-<script data-ui-responsiveness-proxy>
-(function (config) {
-    'use strict';
-
-    var assetAttributes = {
-        SCRIPT: ['src'], LINK: ['href'], IMG: ['src'], SOURCE: ['src'],
-        VIDEO: ['src', 'poster'], AUDIO: ['src'], TRACK: ['src'],
-        INPUT: ['src'], OBJECT: ['data'], EMBED: ['src']
-    };
-    var proxyEndpoint = new URL(config.endpoint, location.origin);
-
-    function proxify(value) {
-        if (typeof value !== 'string' || value === '' || /^(?:data:|blob:|javascript:|mailto:|tel:|#)/i.test(value)) {
-            return value;
-        }
-
-        try {
-            // Static HTML assets have already been rewritten by PHP. Resolve
-            // against the preview origin first so those URLs are not proxied a
-            // second time against the upstream page's <base> URL.
-            var localCandidate = new URL(value, location.origin);
-            if (localCandidate.origin === proxyEndpoint.origin && localCandidate.pathname === proxyEndpoint.pathname) {
-                return value;
-            }
-
-            var absolute = new URL(value, config.sourceUrl);
-            if (!/^https?:$/.test(absolute.protocol)) return value;
-            return config.endpoint + '?rev=' + encodeURIComponent(config.revision)
-                + '&url=' + encodeURIComponent(absolute.href)
-                + '&referer=' + encodeURIComponent(config.sourceUrl);
-        } catch (error) {
-            return value;
-        }
-    }
-
-    var nativeSetAttribute = Element.prototype.setAttribute;
-    Element.prototype.setAttribute = function (name, value) {
-        var attributes = assetAttributes[this.tagName];
-        if (attributes && attributes.indexOf(String(name).toLowerCase()) !== -1) {
-            value = proxify(String(value));
-        }
-        return nativeSetAttribute.call(this, name, value);
-    };
-
-    [
-        [HTMLScriptElement, 'src'], [HTMLLinkElement, 'href'],
-        [HTMLImageElement, 'src'], [HTMLSourceElement, 'src'],
-        [HTMLMediaElement, 'src'], [HTMLVideoElement, 'poster'],
-        [HTMLTrackElement, 'src'], [HTMLInputElement, 'src'],
-        [HTMLObjectElement, 'data'], [HTMLEmbedElement, 'src']
-    ].forEach(function (entry) {
-        var prototype = entry[0] && entry[0].prototype;
-        var property = entry[1];
-        var descriptor = prototype && Object.getOwnPropertyDescriptor(prototype, property);
-        if (!descriptor || !descriptor.get || !descriptor.set || descriptor.configurable === false) return;
-
-        Object.defineProperty(prototype, property, {
-            configurable: descriptor.configurable,
-            enumerable: descriptor.enumerable,
-            get: descriptor.get,
-            set: function (value) { descriptor.set.call(this, proxify(String(value))); }
-        });
-    });
-})($UI_RESPONSIVENESS_PROXY_CONFIG$);
-</script>
-HTML;
-    $runtimeProxyScript = str_replace('$UI_RESPONSIVENESS_PROXY_CONFIG$', $runtimeProxyConfig ?: '{}', $runtimeProxyScript);
-
-    if (preg_match('/<head\b[^>]*>/i', $html) === 1) {
-        $html = preg_replace_callback(
-            '/<head\b[^>]*>/i',
-            static fn (array $matches): string => $matches[0]
-                . '<base href="' . e($baseHref) . '">'
-                . $runtimeProxyScript,
-            $html,
-            1
-        ) ?? $html;
-    } else {
-        $html = '<head><base href="' . e($baseHref) . '">' . $runtimeProxyScript . '</head>' . $html;
-    }
-
-    return response($html, 200, [
-        'Content-Type' => 'text/html; charset=UTF-8',
-        'Cache-Control' => 'no-store, no-cache, must-revalidate, max-age=0',
-        'CDN-Cache-Control' => 'no-store',
-        'Pragma' => 'no-cache',
-    ]);
-})->name('ui-responsiveness.proxy');
+Route::get('/ui-responsiveness', fn () => response('The remote preview service is disabled.', 410))->name('ui-responsiveness');
+Route::get('/ui-responsiveness/proxy-asset', fn () => response('The remote preview service is disabled.', 410))->name('ui-responsiveness.proxy-asset');
+Route::get('/ui-responsiveness/proxy', fn () => response('The remote preview service is disabled.', 410))->name('ui-responsiveness.proxy');
 // Legacy homepage paths used by old static builds.
 Route::redirect('/index', '/', 301);
 Route::redirect('/home', '/', 301);
@@ -426,12 +72,26 @@ Route::redirect('/page-sitemap.xml', '/sitemap-index.xml', 301);
 Route::redirect('/post-sitemap.xml', '/blog-sitemap.xml', 301);
 Route::get('/contact', [HomeController::class, 'contact'])->name('contact');
 Route::get('/announcements', [HomeController::class, 'announcements'])->name('announcements');
-Route::post('/contact', [HomeController::class, 'submitContact'])->name('contact.submit');
-Route::post('/newsletter/subscribe', [NewsletterController::class, 'subscribe'])->name('newsletter.subscribe');
-Route::get('/newsletter/unsubscribe/{token}', [NewsletterController::class, 'unsubscribe'])->name('newsletter.unsubscribe');
-Route::get('/newsletter/admin-unsubscribe', [NewsletterController::class, 'unsubscribeAdmin'])
-    ->middleware('signed')
+Route::post('/contact', [HomeController::class, 'submitContact'])->middleware('protect-public-form:contact')->name('contact.submit');
+Route::post('/newsletter/subscribe', [NewsletterController::class, 'subscribe'])
+    ->middleware(['protect-public-form:newsletter', 'throttle:newsletter-subscribe'])->name('newsletter.subscribe');
+Route::get('/newsletter/confirm', [NewsletterController::class, 'showConfirmation'])
+    ->middleware('throttle:30,1')->name('newsletter.confirm');
+Route::post('/newsletter/confirm', [NewsletterController::class, 'confirm'])
+    ->middleware('throttle:30,1')->name('newsletter.confirm.submit');
+Route::get('/newsletter/unsubscribe/{token}', [NewsletterController::class, 'showUnsubscribe'])
+    ->middleware('throttle:30,1')->withoutMiddleware(\App\Http\Middleware\LogActivity::class)
+    ->name('newsletter.unsubscribe');
+Route::post('/newsletter/unsubscribe/{token}', [NewsletterController::class, 'unsubscribe'])
+    ->middleware('throttle:30,1')->name('newsletter.unsubscribe.submit');
+Route::get('/newsletter/admin-unsubscribe', [NewsletterController::class, 'showAdminUnsubscribe'])
+    ->middleware(['signed', 'throttle:30,1'])
+    ->withoutMiddleware(\App\Http\Middleware\LogActivity::class)
     ->name('newsletter.admin.unsubscribe');
+Route::post('/newsletter/admin-unsubscribe', [NewsletterController::class, 'unsubscribeAdmin'])
+    ->middleware('signed')
+    ->middleware('throttle:30,1')
+    ->name('newsletter.admin.unsubscribe.submit');
 Route::get('/newsletter/unsubscribed', [NewsletterController::class, 'unsubscribeConfirmation'])
     ->name('newsletter.unsubscribe.confirmation');
 Route::get('/services/invoicelens', [HomeController::class, 'invoiceLens'])->name('invoice-lens');
@@ -442,7 +102,7 @@ Route::get('/contact/thank-you', [HomeController::class, 'contactThankYou'])
     ->middleware(\App\Http\Middleware\ContactSubmissionMiddleware::class)
     ->name('contact.thank-you');
 
-Route::post('/data-readiness/submit', [DataReadinessLeadController::class, 'submit'])->name('data-readiness.submit');
+Route::post('/data-readiness/submit', [DataReadinessLeadController::class, 'submit'])->middleware('protect-public-form:data-readiness')->name('data-readiness.submit');
 
 // Services listing page
 Route::get('/services', [ServicesController::class, 'index'])->name('services');
@@ -468,7 +128,7 @@ Route::get('/service-details/{name}', function (string $name) {
 
     return redirect()->route('services.show', ['name' => $canonical], 301);
 })->where('name', '[^/]+');
-Route::post('/submit-consultation', [HomeController::class, 'submitConsultation'])->name('submit-consultation');
+Route::post('/submit-consultation', [HomeController::class, 'submitConsultation'])->middleware('protect-public-form:consultation')->name('submit-consultation');
 
 // Backward-compatible service paths from standalone service pages.
 foreach ([
@@ -501,7 +161,7 @@ foreach ([
 }
 
 Route::get('/case-studies', [CaseStudiesController::class, 'index'])->name('case-studies.index');
-Route::post('/case-studies/lead', [CaseStudiesController::class, 'submitLead'])->name('case-studies.lead.submit');
+Route::post('/case-studies/lead', [CaseStudiesController::class, 'submitLead'])->middleware('protect-public-form:case-study')->name('case-studies.lead.submit');
 Route::get('/case-studies/access/{caseStudy}', [CaseStudiesController::class, 'accessCaseStudy'])->name('case-studies.access');
 Route::get('/white-papers/access/{paper}', [CaseStudiesController::class, 'accessWhitePaper'])->name('white-papers.access');
 Route::get('/white-papers/view/{slug}', [ResourceController::class, 'show'])->name('white-papers.view');
@@ -509,9 +169,9 @@ Route::get('/resources', fn () => abort(404))->name('resources.index');
 Route::redirect('/Resources', '/resources', 301);
 Route::redirect('/Resources/', '/resources', 301);
 Route::get('/whitepapers/{slug}', [ResourceController::class, 'show'])->name('whitepapers.show');
-Route::post('/whitepapers/{slug}/request', [ResourceController::class, 'requestResource'])->name('whitepapers.request');
+Route::post('/whitepapers/{slug}/request', [ResourceController::class, 'requestResource'])->middleware('protect-public-form:whitepaper-request')->name('whitepapers.request');
 Route::get('/whitepapers/{slug}/download', [ResourceController::class, 'download'])->name('whitepapers.download');
-Route::post('/resources/{slug}/request', [ResourceController::class, 'requestResource'])->name('resources.request');
+Route::post('/resources/{slug}/request', [ResourceController::class, 'requestResource'])->middleware('protect-public-form:resource-request')->name('resources.request');
 Route::get('/resources/{slug}/download', [ResourceController::class, 'download'])->name('resources.download');
 Route::get('/resources/{slug}', [ResourceController::class, 'show'])->name('resources.show');
 Route::get('/case_docs/{file}', [CaseStudiesController::class, 'legacyCaseDoc'])
@@ -540,7 +200,7 @@ Route::get('/blogs/{blog?}', function (?string $blog = null) {
         : redirect()->route('blog.index', [], 301);
 })->where('blog', '.*');
 Route::post('/blog/{blogId}/increment-clicks', [BlogController::class, 'incrementClicks'])->name('blog.increment-clicks');
-Route::post('/blog/{blogId}/request-download', [BlogController::class, 'requestDownload'])->name('blog.request-download');
+Route::post('/blog/{blogId}/request-download', [BlogController::class, 'requestDownload'])->middleware('protect-public-form:blog-download')->name('blog.request-download');
 Route::get('/blog/{blogId}/download-pdf', [BlogController::class, 'downloadPdf'])->name('blog.download-pdf');
 Route::get('/all-partners', [HomeController::class, 'allPartners'])->name('partners.index');
 Route::get('/all-partners/{slug}', [HtmlPageController::class, 'show'])
@@ -564,12 +224,12 @@ Route::get('/events', [HomeController::class, 'events'])->name('events.index');
 Route::get('/events/sovereign-data-cloud-executive-briefing/register', [EventRegistrationController::class, 'create'])
     ->name('events.sovereign-data-cloud.register');
 Route::post('/events/sovereign-data-cloud-executive-briefing/register', [EventRegistrationController::class, 'store'])
-    ->middleware('throttle:10,1')
+    ->middleware(['protect-public-form:event-registration', 'throttle:10,1'])
     ->name('events.sovereign-data-cloud.register.store');
 Route::get('/private-events/{slug}/register', [EventRegistrationController::class, 'createPrivate'])
     ->name('events.private.register');
 Route::post('/private-events/{slug}/register', [EventRegistrationController::class, 'storePrivate'])
-    ->middleware('throttle:10,1')
+    ->middleware(['protect-public-form:event-registration', 'throttle:10,1'])
     ->name('events.private.register.store');
 Route::get('/event-emails/unsubscribe/{token}', [EventRegistrationController::class, 'unsubscribe'])
     ->middleware('signed')
@@ -602,14 +262,14 @@ Route::view('/mela-ai-terms-of-use', 'legal.mela-terms-of-use')->name('mela.term
 Route::view('/mela-ai-privacy-policy', 'legal.mela-ai-privacy-policy')->name('mela.privacy');
 Route::get('/mela-security-and-compliance', [MelaSecurityController::class, 'show'])->name('mela.security');
 Route::post('/mela-security-and-compliance', [MelaSecurityController::class, 'submitRequest'])
-    ->middleware('throttle:10,1')
+    ->middleware(['protect-public-form:mela-security', 'throttle:10,1'])
     ->name('mela.security.request');
 Route::get('/mela-security-and-compliance/download/{id}', [MelaSecurityController::class, 'download'])
     ->whereNumber('id')
     ->name('mela.security.download');
 Route::get('/mela-meeting-assistant-security', [MelaSecurityController::class, 'show']);
 Route::post('/mela-meeting-assistant-security/request', [MelaSecurityController::class, 'submitRequest'])
-    ->middleware('throttle:10,1');
+    ->middleware(['protect-public-form:mela-security', 'throttle:10,1']);
 // Serve old signed download URLs directly: redirecting would invalidate their signatures.
 Route::get('/mela-meeting-assistant-security/download/{id}', [MelaSecurityController::class, 'download'])
     ->whereNumber('id');
@@ -706,7 +366,7 @@ Route::get('/store/public/{path?}', function (?string $path = null) {
 Route::get('/job-board/{publicToken}', [HomeController::class, 'jobBoard'])->name('job-board.show');
 Route::get('/job-board', [HomeController::class, 'jobBoard'])->name('job-board.index');
 Route::get('/applications', [HomeController::class, 'applications'])->name('applications.index');
-Route::post('/applications', [HomeController::class, 'submitApplication'])->name('applications.submit');
+Route::post('/applications', [HomeController::class, 'submitApplication'])->middleware('protect-public-form:career-application')->name('applications.submit');
 
 // Search routes
 Route::get('/api/search', [SearchController::class, 'search'])->name('search.api');
@@ -724,23 +384,26 @@ Route::get('/admin-login', [AuthController::class, 'showLogin'])->name('admin.lo
 Route::prefix('admin')->group(function () {
     Route::get('/login', [AuthController::class, 'showLogin'])->name('admin.login');
     Route::post('/login', [AuthController::class, 'login'])->middleware([
+        'restrict-security-ip',
         \App\Http\Middleware\ThrottleAdminAuthentication::class.':login',
         \App\Http\Middleware\VerifyAdminRecaptcha::class,
     ])->name('admin.login.post');
     Route::get('/forgot-password', [AuthController::class, 'showReset'])->name('admin.reset');
     Route::post('/forgot-password', [AuthController::class, 'sendResetLink'])->middleware([
+        'restrict-security-ip',
         \App\Http\Middleware\ThrottleAdminAuthentication::class.':reset',
         \App\Http\Middleware\VerifyAdminRecaptcha::class,
     ])->name('admin.reset.post');
     Route::get('/reset-password/{token}', [AuthController::class, 'showResetForm'])->name('admin.password.reset');
-    Route::post('/reset-password', [AuthController::class, 'resetPassword'])->name('admin.password.update');
+    Route::post('/reset-password', [AuthController::class, 'resetPassword'])
+        ->middleware('restrict-security-ip')->name('admin.password.update');
 });
 
 // Lightweight public ping for deployment health checks (no auth)
 Route::get('/admin/tables/ping', [TablesController::class, 'ping'])->name('admin.tables.ping');
 
 // Admin Protected Routes
-Route::prefix('admin')->middleware(['admin', \App\Http\Middleware\ReindexMelaKnowledgeAfterContentChange::class])->group(function () {
+Route::prefix('admin')->middleware(['admin', 'track-admin-session', \App\Http\Middleware\ReindexMelaKnowledgeAfterContentChange::class])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('admin.dashboard');
     Route::post('/logout', [AuthController::class, 'logout'])->name('admin.logout');
     // Graceful fallback: allow GET logout to handle cases where JS/form submission fails
@@ -868,6 +531,19 @@ Route::prefix('admin')->middleware(['admin', \App\Http\Middleware\ReindexMelaKno
     Route::get('/mela/sessions/{conversation}', [MelaSessionController::class, 'show'])->name('admin.mela.sessions.show');
 
     Route::middleware(\App\Http\Middleware\EnsureSuperAdmin::class)->group(function () {
+        Route::get('/security', [\App\Http\Controllers\Admin\SecurityCenterController::class, 'index'])->name('admin.security.index');
+        Route::post('/security/domain-policy', [\App\Http\Controllers\Admin\SecurityCenterController::class, 'storeDomainPolicy'])->name('admin.security.domain-policy.store');
+        Route::post('/security/ip-restrictions', [\App\Http\Controllers\Admin\SecurityCenterController::class, 'storeIpRestriction'])->name('admin.security.ip-restrictions.store');
+        Route::delete('/security/ip-restrictions/{id}', [\App\Http\Controllers\Admin\SecurityCenterController::class, 'revokeIpRestriction'])
+            ->whereNumber('id')->name('admin.security.ip-restrictions.revoke');
+        Route::post('/security/alert-settings', [\App\Http\Controllers\Admin\SecurityCenterController::class, 'storeAlertSettings'])->name('admin.security.alert-settings.store');
+        Route::post('/security/alerts/{id}/acknowledge', [\App\Http\Controllers\Admin\SecurityCenterController::class, 'acknowledgeAlert'])
+            ->whereNumber('id')->name('admin.security.alerts.acknowledge');
+        Route::post('/security/incidents', [\App\Http\Controllers\Admin\SecurityCenterController::class, 'openIncident'])->name('admin.security.incidents.store');
+        Route::put('/security/incidents/{id}', [\App\Http\Controllers\Admin\SecurityCenterController::class, 'updateIncident'])
+            ->whereNumber('id')->name('admin.security.incidents.update');
+        Route::delete('/security/sessions/{id}', [\App\Http\Controllers\Admin\SecurityCenterController::class, 'revokeSession'])
+            ->whereNumber('id')->name('admin.security.sessions.revoke');
         Route::get('/admins', [AdminsController::class, 'index'])->name('admin.admins');
         Route::post('/admins', [AdminsController::class, 'store'])->name('admin.admins.store');
         Route::put('/admins/{id}', [AdminsController::class, 'update'])->name('admin.admins.update');

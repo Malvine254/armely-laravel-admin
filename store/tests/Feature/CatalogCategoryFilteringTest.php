@@ -19,24 +19,6 @@ class CatalogCategoryFilteringTest extends TestCase
         parent::setUp();
         Cache::flush();
         config(['tdsynnex.catalog.hardware_only' => false, 'storefront.show_products_without_images' => true]);
-        $pdo = DB::connection()->getPdo();
-        $pdo->sqliteCreateFunction('regexp', static fn (string $pattern, string $value): int => preg_match('/'.$pattern.'/i', $value), 2);
-        $pdo->sqliteCreateFunction('JSON_UNQUOTE', static fn ($value) => $value, 1);
-        $pdo->sqliteCreateFunction('GREATEST', static fn (...$values) => max($values), -1);
-        $pdo->sqliteCreateFunction('CONCAT_WS', static fn ($separator, ...$values) => implode($separator, array_filter($values, static fn ($value) => $value !== null)), -1);
-        $pdo->sqliteCreateFunction('CONCAT', static fn (...$values) => implode('', $values), -1);
-        $pdo->sqliteCreateFunction('CRC32', static fn ($value) => crc32($value), 1);
-        $pdo->sqliteCreateFunction('MOD', static fn ($value, $divisor) => $value % $divisor, 2);
-        // SQLite raw numeric expressions have no column affinity; bind whole
-        // price values as integers to reproduce MySQL numeric comparisons.
-        DB::connection()->beforeExecuting(static function (string $sql, array &$bindings): void {
-            foreach ($bindings as $key => $value) {
-                if (is_float($value) && floor($value) === $value) {
-                    $bindings[$key] = (int) $value;
-                }
-            }
-        });
-
         Schema::create('products', function (Blueprint $table) {
             $table->id();
             $table->string('tdsynnex_product_id')->nullable();
@@ -258,7 +240,7 @@ class CatalogCategoryFilteringTest extends TestCase
             $this->assertSame(2, $menu->firstWhere('segment_code', '01,06')['count']);
             $this->assertCount(1, $menu->firstWhere('segment_code', '05')['children']);
             $productQueries = collect(DB::getQueryLog())->filter(
-                static fn (array $entry): bool => str_contains($entry['query'], 'from "products"')
+                static fn (array $entry): bool => str_contains($entry['query'], 'from `products`')
             );
             $this->assertCount(1, $productQueries, 'Cold menu must scan products once, not twice per category.');
             DB::flushQueryLog();

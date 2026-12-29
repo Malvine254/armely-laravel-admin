@@ -6,6 +6,7 @@
       <div class="mb-8">
         <h1 class="text-4xl font-bold text-gray-900 mb-2">Invoices</h1>
         <p class="text-gray-600 text-lg">Track invoice balances, due dates, delivery status, and payment records</p>
+        <p v-if="!quickBooksPaymentsEnabled" class="text-gray-600 mt-2">Online payments are temporarily unavailable. Please contact us to coordinate payment.</p>
       </div>
 
       <div v-if="pagination.total > 0" class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">

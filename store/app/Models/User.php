@@ -130,6 +130,11 @@ class User extends Authenticatable
         return $this->belongsTo(Company::class);
     }
 
+    public function membershipRequest()
+    {
+        return $this->hasOne(CompanyMembershipRequest::class);
+    }
+
     public function activities()
     {
         return $this->hasMany(Activity::class);

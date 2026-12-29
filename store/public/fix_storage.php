@@ -4,6 +4,10 @@ declare(strict_types=1);
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Artisan;
 
+http_response_code(410);
+header('Cache-Control: no-store');
+exit('Web maintenance is disabled. Use the approved administrative deployment process.');
+
 require __DIR__ . '/../vendor/autoload.php';
 
 $app = require_once __DIR__ . '/../bootstrap/app.php';

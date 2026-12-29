@@ -16,8 +16,9 @@ class NewsletterController extends Controller
 {
     public function subscribe(Request $request)
     {
-        if (!Schema::hasTable('newsletter_subscribers')) {
-            return $this->subscriptionResponse($request, false, 'Newsletter signup is temporarily unavailable.');
+        if (!Schema::hasTable('newsletter_subscribers') || !Schema::hasTable('newsletter_subscription_confirmations')) {
+            Log::error('Newsletter confirmation storage is unavailable.');
+            return $this->subscriptionResponse($request, false, 'Newsletter signup is temporarily unavailable.', 503);
         }
 
         $data = $request->validate([
@@ -30,6 +31,7 @@ class NewsletterController extends Controller
         ]);
 
         if (!empty($data['website'])) {
+            Log::notice('Newsletter signup rejected.', ['event' => 'newsletter.honeypot', 'ip' => $request->ip()]);
             return $this->subscriptionResponse($request, false, 'Unable to process this signup.');
         }
 
@@ -39,43 +41,146 @@ class NewsletterController extends Controller
         }
 
         $existing = DB::table('newsletter_subscribers')->where('email', $email)->first();
-        $token = $existing->unsubscribe_token ?? Str::random(48);
-        $payload = [
-            'email' => $email,
-            'name' => trim((string) ($data['name'] ?? '')),
-            'source' => 'footer',
-            'status' => 'active',
-            'unsubscribe_token' => $token,
-            'subscribed_at' => now(),
-            'unsubscribed_at' => null,
-            'updated_at' => now(),
-        ];
-
-        if ($existing) {
-            DB::table('newsletter_subscribers')->where('id', $existing->id)->update($payload);
-        } else {
-            $payload['created_at'] = now();
-            DB::table('newsletter_subscribers')->insert($payload);
+        $suppressed = Schema::hasTable('newsletter_notification_unsubscribes')
+            && DB::table('newsletter_notification_unsubscribes')->where('email', $email)->exists();
+        $message = 'If confirmation is needed, check your email to complete your subscription.';
+        if ($existing && $existing->status === 'active' && !$suppressed) {
+            return $this->subscriptionResponse($request, true, $message);
         }
 
-        if (Schema::hasTable('newsletter_notification_unsubscribes')) {
-            DB::table('newsletter_notification_unsubscribes')->where('email', $email)->delete();
+        $fromEmail = AzureMailService::outboundFromEmail();
+        if ($fromEmail === '') {
+            Log::error('Newsletter confirmation sender is not configured.');
+            return $this->subscriptionResponse($request, false, 'Newsletter signup is temporarily unavailable.', 503);
         }
 
-        $this->sendSignupEmails($email, $payload['name'], $token, !$existing);
+        $baseUrl = rtrim((string) config('app.url'), '/');
+        $urlParts = parse_url($baseUrl);
+        $scheme = strtolower((string) ($urlParts['scheme'] ?? ''));
+        if (!filter_var($baseUrl, FILTER_VALIDATE_URL) || !is_array($urlParts)
+            || !in_array($scheme, ['http', 'https'], true)
+            || (in_array(strtolower(trim((string) config('app.env'))), ['', 'production'], true) && $scheme !== 'https')
+            || isset($urlParts['user']) || isset($urlParts['pass']) || isset($urlParts['query']) || isset($urlParts['fragment'])) {
+            Log::error('Newsletter confirmation URL is not configured securely.');
+            return $this->subscriptionResponse($request, false, 'Newsletter signup is temporarily unavailable.', 503);
+        }
 
-        return $this->subscriptionResponse($request, true, 'You are subscribed. We will send new Armely blogs and events as they are published.');
+        $token = bin2hex(random_bytes(32));
+        $expiryMinutes = max(1, (int) config('newsletter.confirmation_minutes', 1440));
+        DB::transaction(function () use ($email, $data, $token, $expiryMinutes) {
+            DB::table('newsletter_subscription_confirmations')->where('email', $email)
+                ->where('expires_at', '<=', now())->delete();
+            DB::table('newsletter_subscription_confirmations')->insert([
+                'email' => $email,
+                'name' => trim((string) ($data['name'] ?? '')),
+                'token_hash' => hash('sha256', $token),
+                'expires_at' => now()->addMinutes($expiryMinutes),
+                'updated_at' => now(),
+                'created_at' => now(),
+            ]);
+        });
+
+        try {
+            $sent = app(AzureMailService::class)->sendEmail(
+                $fromEmail,
+                $email,
+                'Confirm your Armely newsletter subscription',
+                view('emails.newsletter.confirm', [
+                    'confirmationUrl' => $baseUrl.route('newsletter.confirm', [], false).'#'.$token,
+                    'expiryMinutes' => $expiryMinutes,
+                ])->render()
+            );
+        } catch (\Throwable $exception) {
+            Log::error('Newsletter confirmation email failed.');
+            return $this->subscriptionResponse($request, false, 'Newsletter signup is temporarily unavailable.', 503);
+        }
+        if (!$sent) {
+            Log::error('Newsletter confirmation email was not sent.');
+            return $this->subscriptionResponse($request, false, 'Newsletter signup is temporarily unavailable.', 503);
+        }
+
+        Log::notice('Newsletter confirmation requested.', ['event' => 'newsletter.confirmation_requested', 'ip' => $request->ip()]);
+        return $this->subscriptionResponse($request, true, $message);
     }
 
-    public function unsubscribe(string $token): RedirectResponse
+    public function showConfirmation()
     {
-        $email = null;
-        $unsubscribed = false;
+        return response()->view('newsletter.confirm')
+            ->header('Cache-Control', 'no-store')
+            ->header('Referrer-Policy', 'no-referrer');
+    }
 
-        if (Schema::hasTable('newsletter_subscribers')) {
+    public function confirm(Request $request): RedirectResponse
+    {
+        $data = $request->validate(['token' => ['required', 'string', 'regex:/\A[a-f0-9]{64}\z/']]);
+        $confirmed = DB::transaction(function () use ($data) {
+            $pending = DB::table('newsletter_subscription_confirmations')
+                ->where('token_hash', hash('sha256', $data['token']))
+                ->lockForUpdate()->first();
+            if (!$pending || now()->greaterThanOrEqualTo($pending->expires_at)) {
+                return null;
+            }
+
+            $subscriber = DB::table('newsletter_subscribers')->where('email', $pending->email)->lockForUpdate()->first();
+            $unsubscribeToken = $subscriber->unsubscribe_token ?? Str::random(48);
+            $payload = [
+                'name' => $pending->name,
+                'source' => 'footer',
+                'status' => 'active',
+                'unsubscribe_token' => $unsubscribeToken,
+                'subscribed_at' => now(),
+                'unsubscribed_at' => null,
+                'updated_at' => now(),
+            ];
+            if ($subscriber) {
+                DB::table('newsletter_subscribers')->where('id', $subscriber->id)->update($payload);
+            } else {
+                DB::table('newsletter_subscribers')->insert($payload + [
+                    'email' => $pending->email,
+                    'created_at' => now(),
+                ]);
+            }
+            if (Schema::hasTable('newsletter_notification_unsubscribes')) {
+                DB::table('newsletter_notification_unsubscribes')->where('email', $pending->email)->delete();
+            }
+            DB::table('newsletter_subscription_confirmations')->where('email', $pending->email)->delete();
+
+            return ['email' => $pending->email, 'name' => $pending->name, 'token' => $unsubscribeToken, 'new' => !$subscriber];
+        }, 3);
+
+        if (!$confirmed) {
+            Log::notice('Newsletter confirmation rejected.', ['event' => 'newsletter.confirmation_rejected', 'ip' => $request->ip()]);
+            return back()->withErrors(['token' => 'This confirmation link is invalid or has expired.']);
+        }
+
+        Log::notice('Newsletter subscription confirmed.', ['event' => 'newsletter.confirmed', 'ip' => $request->ip()]);
+        $this->sendSignupEmails($confirmed['email'], $confirmed['name'], $confirmed['token'], $confirmed['new']);
+        return redirect()->route('newsletter.confirm')->with('status', 'Your newsletter subscription is confirmed.');
+    }
+
+    public function showUnsubscribe(string $token)
+    {
+        return response()->view('newsletter.confirm-unsubscribe', [
+            'action' => route('newsletter.unsubscribe.submit', ['token' => $token], false),
+        ])->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
+    }
+
+    public function showAdminUnsubscribe(Request $request)
+    {
+        return response()->view('newsletter.confirm-unsubscribe', [
+            'action' => $request->getRequestUri(),
+        ])->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
+    }
+
+    public function unsubscribe(Request $request, string $token): RedirectResponse
+    {
+        $email = DB::transaction(function () use ($token) {
+            if (!Schema::hasTable('newsletter_subscribers')) {
+                return null;
+            }
             $subscriber = DB::table('newsletter_subscribers')
                 ->where('unsubscribe_token', $token)
-                ->first();
+                ->lockForUpdate()->first();
 
             if ($subscriber) {
                 $email = (string) ($subscriber->email ?? '');
@@ -86,8 +191,6 @@ class NewsletterController extends Controller
                         'unsubscribed_at' => now(),
                         'updated_at' => now(),
                     ]);
-                $unsubscribed = true;
-
                 if (Schema::hasTable('newsletter_notification_unsubscribes')) {
                     DB::table('newsletter_notification_unsubscribes')->updateOrInsert(
                         ['email' => $email],
@@ -99,12 +202,23 @@ class NewsletterController extends Controller
                         ]
                     );
                 }
+                if (Schema::hasTable('newsletter_subscription_confirmations')) {
+                    DB::table('newsletter_subscription_confirmations')->where('email', $email)->delete();
+                }
+                return $email;
             }
-        }
 
+            return null;
+        }, 3);
+
+        Log::notice('Newsletter unsubscribe processed.', [
+            'event' => 'newsletter.unsubscribe',
+            'ip' => $request->ip(),
+            'outcome' => $email !== null ? 'success' : 'invalid',
+        ]);
         return redirect()->route('newsletter.unsubscribe.confirmation', [
             'source' => 'newsletter',
-            'success' => $unsubscribed ? '1' : '0',
+            'success' => $email !== null ? '1' : '0',
             'email' => $email,
         ]);
     }
@@ -112,39 +226,48 @@ class NewsletterController extends Controller
     public function unsubscribeAdmin(Request $request): RedirectResponse
     {
         $email = AzureMailService::normalizeEmail((string) $request->query('email', ''));
-        $unsubscribed = false;
-
-        if ($email === '' || !AzureMailService::isDeliverableEmail($email)) {
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             return redirect()->route('newsletter.unsubscribe.confirmation', [
                 'source' => 'admin',
                 'success' => '0',
             ]);
         }
 
-        if (Schema::hasTable('newsletter_notification_unsubscribes')) {
-            DB::table('newsletter_notification_unsubscribes')->updateOrInsert(
-                ['email' => $email],
-                [
-                    'source' => 'admin',
-                    'unsubscribed_at' => now(),
-                    'updated_at' => now(),
-                    'created_at' => now(),
-                ]
-            );
-            $unsubscribed = true;
-        }
+        $unsubscribed = DB::transaction(function () use ($email) {
+            $updatedRows = 0;
+            if (Schema::hasTable('newsletter_subscribers')) {
+                $updatedRows = DB::table('newsletter_subscribers')
+                    ->where('email', $email)
+                    ->update([
+                        'status' => 'unsubscribed',
+                        'unsubscribed_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+            }
+            $hasSuppressionTable = Schema::hasTable('newsletter_notification_unsubscribes');
+            if ($hasSuppressionTable) {
+                DB::table('newsletter_notification_unsubscribes')->updateOrInsert(
+                    ['email' => $email],
+                    [
+                        'source' => 'admin',
+                        'unsubscribed_at' => now(),
+                        'updated_at' => now(),
+                        'created_at' => now(),
+                    ]
+                );
+            }
+            if (Schema::hasTable('newsletter_subscription_confirmations')) {
+                DB::table('newsletter_subscription_confirmations')->where('email', $email)->delete();
+            }
 
-        if (Schema::hasTable('newsletter_subscribers')) {
-            $updatedRows = DB::table('newsletter_subscribers')
-                ->where('email', $email)
-                ->update([
-                    'status' => 'unsubscribed',
-                    'unsubscribed_at' => now(),
-                    'updated_at' => now(),
-                ]);
-            $unsubscribed = $updatedRows > 0 || $unsubscribed;
-        }
+            return $updatedRows > 0 || $hasSuppressionTable;
+        }, 3);
 
+        Log::notice('Newsletter admin unsubscribe processed.', [
+            'event' => 'newsletter.admin_unsubscribe',
+            'ip' => $request->ip(),
+            'outcome' => $unsubscribed ? 'success' : 'invalid',
+        ]);
         return redirect()->route('newsletter.unsubscribe.confirmation', [
             'source' => 'admin',
             'success' => $unsubscribed ? '1' : '0',
@@ -165,10 +288,10 @@ class NewsletterController extends Controller
         ]);
     }
 
-    private function subscriptionResponse(Request $request, bool $success, string $message)
+    private function subscriptionResponse(Request $request, bool $success, string $message, int $failureStatus = 422)
     {
         if ($request->expectsJson()) {
-            return response()->json(['success' => $success, 'message' => $message], $success ? 200 : 422);
+            return response()->json(['success' => $success, 'message' => $message], $success ? 200 : $failureStatus);
         }
 
         return back()->with($success ? 'status' : 'newsletter_error', $message);

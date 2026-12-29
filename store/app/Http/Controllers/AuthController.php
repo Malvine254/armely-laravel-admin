@@ -4,9 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Models\Activity;
 use App\Models\Company;
+use App\Models\CompanyMembershipRequest;
 use App\Models\User;
 use App\Models\Address;
 use App\Services\AzureGraphMailService;
+use App\Services\AccountActivationService;
+use App\Services\SecurityEventRecorder;
+use App\Services\SecurityDomainPolicy;
 use App\Support\FrontendUrl;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Client\ConnectionException;
@@ -26,20 +30,13 @@ class AuthController extends Controller
     private const ACTIVATION_LINK_EXPIRY_HOURS = 24;
     private const ACTIVATION_RESEND_COOLDOWN_SECONDS = 60;
 
-    public function __construct(private AzureGraphMailService $azureGraphMailService)
+    public function __construct(
+        private AzureGraphMailService $azureGraphMailService,
+        private AccountActivationService $activationService,
+        private SecurityEventRecorder $securityEvents
+    )
     {
     }
-
-    private array $publicEmailDomains = [
-        'gmail.com',
-        'yahoo.com',
-        'hotmail.com',
-        'outlook.com',
-        'icloud.com',
-        'aol.com',
-        'proton.me',
-        'protonmail.com',
-    ];
 
     private function resolveDefaultShippingAddress(?Company $company): ?Address
     {
@@ -276,8 +273,16 @@ class AuthController extends Controller
         }
     }
 
-    public function register(Request $request): JsonResponse
+    public function register(Request $request, SecurityDomainPolicy $domainPolicy): JsonResponse
     {
+        $email = $request->input('email');
+        $this->securityEvents->record(
+            $request,
+            'registration.attempted',
+            null,
+            is_string($email) && strlen($email) <= 255 && str_contains($email, '@') ? $email : null
+        );
+
         $rules = [
             'company_name' => ['required', 'string', 'max:255'],
             'full_name' => ['required', 'string', 'max:255'],
@@ -292,8 +297,17 @@ class AuthController extends Controller
             'g-recaptcha-response.required' => 'Please verify that you are not a robot.',
         ]);
 
+        if ($domainPolicy->isBlocked($data['email'])) {
+            $this->securityEvents->record($request, 'registration.domain_blocked', null, $data['email']);
+
+            throw ValidationException::withMessages([
+                'email' => ['This email domain cannot be used for registration. Please contact support.'],
+            ]);
+        }
+
         $captchaToken = trim((string) ($data['g-recaptcha-response'] ?? ''));
         if ($captchaToken === '' || !$this->verifyRecaptcha($captchaToken, $request->ip())) {
+            $this->securityEvents->record($request, 'registration.captcha_failed', null, $data['email']);
             return response()->json([
                 'success' => false,
                 'message' => 'reCAPTCHA verification failed. Please try again.',
@@ -303,77 +317,54 @@ class AuthController extends Controller
             ], 422);
         }
 
-        $domain = $this->extractDomain($data['email']);
-        if (!$domain || $this->isPublicEmailDomain($domain)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Please use your company email address',
-            ], 422);
-        }
-
-        $company = Company::where('domain', $domain)->first();
-        $isNewCompany = false;
-
-        if (!$company) {
-            $company = Company::create([
-                'name' => $data['company_name'],
-                'domain' => $domain,
+        [$user, $activationToken] = DB::transaction(function () use ($data, $request) {
+            $user = User::create([
+                'name' => $data['full_name'],
+                'email' => $data['email'],
+                'password' => Hash::make($data['password']),
+                'company_id' => null,
+                'role' => 'buyer',
                 'status' => 'pending',
             ]);
-            $isNewCompany = true;
-        }
+            CompanyMembershipRequest::create([
+                'user_id' => $user->id,
+                'company_name' => trim($data['company_name']),
+            ]);
+            $this->securityEvents->record($request, 'registration.created', (int) $user->id, $user->email);
 
-        $role = $isNewCompany ? 'owner' : 'buyer';
-
-        $user = User::create([
-            'name' => $data['full_name'],
-            'email' => $data['email'],
-            'password' => Hash::make($data['password']),
-            'company_id' => $company->id,
-            'role' => $role,
-            'status' => 'pending',
-        ]);
-
-        $activationToken = $this->createActivationToken($user);
-        $activationUrl = $this->buildActivationUrl($user->email, $activationToken);
-        $this->sendActivationEmail($user, $activationUrl);
+            return [$user, $this->activationService->issueToken($user)];
+        });
+        $this->activationService->send($user, $activationToken);
 
         try {
             $adminMailSent = $this->azureGraphMailService->sendNewUserRegistrationAdminEmails(
-                $user->loadMissing('company'),
-                $company,
-                $isNewCompany
+                $user,
+                null,
+                false,
+                $data['company_name']
             );
 
             if (!$adminMailSent) {
                 Log::warning('Admin registration notification email was not sent', [
                     'user_id' => $user->id,
                     'email' => $user->email,
-                    'company_id' => $company->id,
-                    'is_new_company' => $isNewCompany,
                 ]);
             }
         } catch (\Throwable $mailException) {
             Log::warning('Failed to send admin registration notification email', [
                 'user_id' => $user->id,
                 'email' => $user->email,
-                'company_id' => $company->id,
-                'is_new_company' => $isNewCompany,
                 'error' => $mailException->getMessage(),
             ]);
         }
 
-        $message = $company->status === 'approved'
-            ? 'Registration successful. Please check your email and activate your account before logging in.'
-            : 'Registration successful. Please activate your email. Your company access is still pending admin approval.';
-
         return response()->json([
             'success' => true,
-            'message' => $message,
+            'message' => 'Registration successful. Please activate your email. Your account is pending admin approval.',
             'data' => [
                 'activation_required' => true,
                 'email' => $user->email,
-                'company_status' => $company->status,
+                'company_status' => 'pending',
             ],
         ], 201);
     }
@@ -395,12 +386,14 @@ class AuthController extends Controller
         }
 
         if (!$this->verifyRecaptcha(trim($data['g-recaptcha-response']), null)) {
+            $this->securityEvents->record($request, 'authentication.captcha_failed', null, $data['email']);
             return response()->json(['message' => 'reCAPTCHA verification failed. Please try again.'], 422);
         }
 
         $user = User::where('email', $data['email'])->first();
 
         if (!$user || !Hash::check($data['password'], $user->password)) {
+            $this->securityEvents->record($request, 'authentication.failed', null, $data['email']);
             throw ValidationException::withMessages([
                 'email' => ['The provided credentials are incorrect.'],
             ]);
@@ -408,9 +401,10 @@ class AuthController extends Controller
 
         $company = $user->company;
         if (!$company) {
+            $this->securityEvents->record($request, 'authentication.denied', (int) $user->id, $user->email);
             return response()->json([
                 'success' => false,
-                'message' => 'No company is associated with this account.',
+                'message' => 'Your company membership is pending review. Please contact support if you need assistance.',
             ], 403);
         }
 
@@ -420,6 +414,7 @@ class AuthController extends Controller
         if ($this->isSuspendedRestrictionReason($restrictionReason)) {
             // Immediately revoke any existing tokens so suspended users lose access.
             $user->tokens()->delete();
+            $this->securityEvents->record($request, 'authentication.denied', (int) $user->id, $user->email);
 
             $message = $restrictionReason === 'company_suspended'
                 ? 'Login blocked: your company account is suspended. Please contact support.'
@@ -438,14 +433,13 @@ class AuthController extends Controller
 
         // Block login if the temporary password has expired (first-login accounts only)
         if ($user->force_password_change && $user->temp_password_expires_at && now()->isAfter($user->temp_password_expires_at)) {
+            $this->securityEvents->record($request, 'authentication.denied', (int) $user->id, $user->email);
             return response()->json([
                 'success' => false,
                 'message' => 'Your temporary password has expired. Please contact your administrator to resend your credentials.',
                 'data' => ['temp_password_expired' => true],
             ], 403);
         }
-
-        $token = $user->createToken('auth_token')->plainTextToken;
 
         $message = $restricted
             ? 'Login successful. Your account is pending approval, so some actions are temporarily disabled.'
@@ -456,7 +450,13 @@ class AuthController extends Controller
         $userPayload['profile_picture_url'] = $this->buildProfilePictureUrl($user->profile_picture);
         $userPayload['shipping_address'] = $shippingAddress;
 
-        Activity::log($user->id, 'login', 'logged_in', 'Signed in to account');
+        $token = DB::transaction(function () use ($user, $request) {
+            $token = $user->createToken('auth_token')->plainTextToken;
+            Activity::log($user->id, 'login', 'logged_in', 'Signed in to account');
+            $this->securityEvents->record($request, 'authentication.succeeded', (int) $user->id, $user->email);
+
+            return $token;
+        });
 
         return response()->json([
             'success' => true,
@@ -479,6 +479,7 @@ class AuthController extends Controller
         $data = $request->validate([
             'email' => ['required', 'email'],
             'token' => ['required', 'string'],
+            'password' => ['required', 'string', 'confirmed', $this->strongPasswordRule()],
         ]);
 
         $data['email'] = trim((string) $data['email']);
@@ -486,95 +487,62 @@ class AuthController extends Controller
 
         $wantsJson = $request->expectsJson();
 
-        $user = User::where('email', $data['email'])->first();
-        if (!$user) {
-            if (!$wantsJson) {
-                return $this->activationRedirect(false, 'Invalid activation request.');
+        $result = DB::transaction(function () use ($data) {
+            $user = User::where('email', $data['email'])->lockForUpdate()->first();
+            if (!$user) {
+                return ['success' => false, 'message' => 'Invalid activation request.'];
             }
 
-            return response()->json([
-                'success' => false,
-                'message' => 'Invalid activation request.',
-            ], 422);
-        }
-
-        if ($user->email_verified_at) {
-            if (!$wantsJson) {
-                return $this->activationRedirect(true, 'Account is already activated. You can now log in.');
+            if ($user->email_verified_at) {
+                return ['success' => true, 'message' => 'Account is already activated. You can now log in.'];
             }
 
-            return response()->json([
-                'success' => true,
-                'message' => 'Account is already activated. You can now log in.',
+            $record = DB::table('email_activation_tokens')
+                ->where('email', $data['email'])->lockForUpdate()->first();
+            if (!$record) {
+                return ['success' => false, 'message' => 'Activation token is invalid or expired.'];
+            }
+
+            if (!$record->created_at || !\Illuminate\Support\Carbon::parse($record->created_at)
+                ->addHours(self::ACTIVATION_LINK_EXPIRY_HOURS)->isFuture()) {
+                DB::table('email_activation_tokens')->where('email', $data['email'])->delete();
+
+                return ['success' => false, 'message' => 'Activation link has expired. Please request a new one.'];
+            }
+
+            if (!Hash::check(str_replace(' ', '+', $data['token']), $record->token)) {
+                return ['success' => false, 'message' => 'Activation token is invalid.'];
+            }
+
+            $user->update([
+                'email_verified_at' => now(),
+                'password' => Hash::make($data['password']),
+                'force_password_change' => false,
+                'temp_password_expires_at' => null,
+            ]);
+            $user->tokens()->delete();
+            DB::table('email_activation_tokens')->where('email', $data['email'])->delete();
+
+            return ['success' => true, 'message' => 'Account activated successfully. You can now log in.', 'user' => $user];
+        });
+
+        if (isset($result['user'])) {
+            Log::info('Account activation completed', [
+                'user_id' => $result['user']->id,
+                'status' => $result['user']->status,
             ]);
         }
 
-        $record = DB::table('email_activation_tokens')
-            ->where('email', $data['email'])
-            ->first();
-
-        if (!$record) {
-            if (!$wantsJson) {
-                return $this->activationRedirect(false, 'Activation token is invalid or expired.');
-            }
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Activation token is invalid or expired.',
-            ], 422);
-        }
-
-        if (now()->diffInHours($record->created_at) > self::ACTIVATION_LINK_EXPIRY_HOURS) {
-            DB::table('email_activation_tokens')->where('email', $data['email'])->delete();
-
-            if (!$wantsJson) {
-                return $this->activationRedirect(false, 'Activation link has expired. Please request a new one.');
-            }
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Activation link has expired. Please request a new one.',
-            ], 422);
-        }
-
-        $normalizedToken = str_replace(' ', '+', $data['token']);
-        if (!Hash::check($normalizedToken, $record->token)) {
-            if (!$wantsJson) {
-                return $this->activationRedirect(false, 'Activation token is invalid.');
-            }
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Activation token is invalid.',
-            ], 422);
-        }
-
-        $updateData = ['email_verified_at' => now()];
-        if ($user->company && $user->company->status === 'approved' && $user->status !== 'suspended') {
-            $updateData['status'] = 'active';
-        }
-
-        $user->update($updateData);
-        DB::table('email_activation_tokens')->where('email', $data['email'])->delete();
-
-        \Log::info('Account activation completed', [
-            'email' => $user->email,
-            'user_id' => $user->id,
-            'email_verified_at' => $user->fresh()->email_verified_at,
-            'status' => $user->fresh()->status,
-        ]);
-
         if (!$wantsJson) {
-            return $this->activationRedirect(true, 'Account activated successfully. You can now log in.');
+            return $this->activationRedirect($result['success'], $result['message']);
         }
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Account activated successfully. You can now log in.',
-            'data' => [
-                'email_verified_at' => $user->fresh()->email_verified_at,
-            ],
-        ]);
+        $response = ['success' => $result['success'], 'message' => $result['message']];
+        if (isset($result['user'])) {
+            $response['data'] = ['email_verified_at' => $result['user']->email_verified_at];
+        }
+
+        return response()->json($response, $result['success'] ? 200 : 422);
     }
 
     public function resendActivation(Request $request): JsonResponse
@@ -617,9 +585,8 @@ class AuthController extends Controller
             ]);
         }
 
-        $token = $this->createActivationToken($user);
-        $activationUrl = $this->buildActivationUrl($user->email, $token);
-        $this->sendActivationEmail($user, $activationUrl);
+        $token = $this->activationService->issueToken($user);
+        $this->activationService->send($user, $token);
 
         return response()->json([
             'success' => true,
@@ -935,6 +902,7 @@ class AuthController extends Controller
         $data = $request->validate([
             'email' => ['required', 'email'],
         ]);
+        $this->securityEvents->record($request, 'password_reset.requested', null, $data['email']);
 
         $user = User::where('email', $data['email'])->first();
 
@@ -969,14 +937,17 @@ class AuthController extends Controller
         );
 
         if ($sent) {
+            $this->securityEvents->record($request, 'password_reset.link_sent', (int) $user->id, $user->email);
+
             return response()->json([
                 'success' => true,
                 'message' => 'If the email exists, a password reset link has been sent',
             ]);
         }
 
+        $this->securityEvents->record($request, 'password_reset.delivery_failed', (int) $user->id, $user->email);
         \Log::warning('Azure Graph password reset email was not sent; SMTP fallback is disabled for this flow.', [
-            'to' => $user->email,
+            'recipient_hash' => $this->securityEvents->accountHash($user->email),
         ]);
 
         return response()->json([
@@ -995,10 +966,13 @@ class AuthController extends Controller
             'token' => ['required', 'string'],
             'password' => ['required', 'string', 'confirmed', $this->strongPasswordRule()],
         ]);
+        $this->securityEvents->record($request, 'password_reset.completion_attempted', null, $data['email']);
 
         $user = User::where('email', $data['email'])->first();
 
         if (!$user) {
+            $this->securityEvents->record($request, 'password_reset.failed', null, $data['email']);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid reset token or email',
@@ -1011,6 +985,8 @@ class AuthController extends Controller
             ->first();
 
         if (!$resetRecord) {
+            $this->securityEvents->record($request, 'password_reset.failed', (int) $user->id, $user->email);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid or expired reset token',
@@ -1020,6 +996,8 @@ class AuthController extends Controller
         // Check if token is valid (not older than 60 minutes)
         if (\Illuminate\Support\Carbon::parse($resetRecord->created_at)->addMinutes(60)->isPast()) {
             DB::table('password_reset_tokens')->where('email', $data['email'])->delete();
+            $this->securityEvents->record($request, 'password_reset.failed', (int) $user->id, $user->email);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Reset token has expired',
@@ -1028,24 +1006,25 @@ class AuthController extends Controller
 
         // Verify token
         if (!Hash::check($data['token'], $resetRecord->token)) {
+            $this->securityEvents->record($request, 'password_reset.failed', (int) $user->id, $user->email);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid reset token',
             ], 422);
         }
 
-        // Update password
-        $user->update([
-            'password' => Hash::make($data['password']),
-            'force_password_change' => false,
-            'temp_password_expires_at' => null,
-        ]);
+        DB::transaction(function () use ($data, $request, $user): void {
+            $user->update([
+                'password' => Hash::make($data['password']),
+                'force_password_change' => false,
+                'temp_password_expires_at' => null,
+            ]);
 
-        // Delete the used token
-        DB::table('password_reset_tokens')->where('email', $data['email'])->delete();
-
-        // Revoke all existing tokens
-        $user->tokens()->delete();
+            DB::table('password_reset_tokens')->where('email', $data['email'])->delete();
+            $user->tokens()->delete();
+            $this->securityEvents->record($request, 'password_reset.completed', (int) $user->id, $user->email);
+        });
 
         return response()->json([
             'success' => true,
@@ -1107,12 +1086,6 @@ class AuthController extends Controller
         ];
     }
 
-    private function extractDomain(string $email): ?string
-    {
-        $parts = explode('@', $email);
-        return $parts[1] ?? null;
-    }
-
     private function normalizePhoneNumber(mixed $value): ?string
     {
         $phone = trim((string) $value);
@@ -1157,31 +1130,6 @@ class AuthController extends Controller
         return preg_match('/^[A-Z]{2}$/', $country) ? $country : '';
     }
 
-    private function isPublicEmailDomain(string $domain): bool
-    {
-        return in_array(strtolower($domain), $this->publicEmailDomains, true);
-    }
-
-    private function createActivationToken(User $user): string
-    {
-        DB::table('email_activation_tokens')->where('email', $user->email)->delete();
-
-        $plainToken = Str::random(64);
-        DB::table('email_activation_tokens')->insert([
-            'email' => $user->email,
-            'token' => Hash::make($plainToken),
-            'created_at' => now(),
-        ]);
-
-        return $plainToken;
-    }
-
-    private function buildActivationUrl(string $email, string $token): string
-    {
-        $frontendBaseUrl = FrontendUrl::base();
-        return $frontendBaseUrl . '/activate-account?token=' . urlencode($token) . '&email=' . urlencode($email);
-    }
-
     private function activationRedirect(bool $success, string $message)
     {
         $frontendBaseUrl = FrontendUrl::base();
@@ -1195,16 +1143,4 @@ class AuthController extends Controller
         return redirect()->to($frontendBaseUrl . '/?' . $query);
     }
 
-    private function sendActivationEmail(User $user, string $activationUrl): void
-    {
-        $sent = $this->azureGraphMailService->sendActivationEmail($user->email, $user->name, $activationUrl);
-
-        if ($sent) {
-            return;
-        }
-
-        \Log::warning('Azure Graph activation email was not sent; SMTP fallback is disabled for this flow.', [
-            'to' => $user->email,
-        ]);
-    }
 }

@@ -8,7 +8,6 @@ use App\Http\Controllers\ActivityController;
 use App\Http\Controllers\MessageController;
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\StripeController;
-use App\Services\TDSynnexService;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ReviewController;
 use App\Http\Controllers\SearchProfileController;
@@ -30,36 +29,20 @@ use App\Http\Controllers\EmailPreferenceController;
 |
 */
 
-// Debug endpoint to test TD SYNNEX service
-Route::get('/debug/test-service', function () {
-    try {
-        $service = new TDSynnexService();
-        $service->authenticate();
-        return response()->json([
-            'success' => true,
-            'message' => 'Authentication successful'
-        ]);
-    } catch (\Exception $e) {
-        return response()->json([
-            'success' => false,
-            'message' => $e->getMessage(),
-            'trace' => $e->getTraceAsString()
-        ], 500);
-    }
-});
-
 Route::prefix('v1')->group(function () {
     Route::post('/stripe/webhook', [StripeController::class, 'webhook']);
     // Auth endpoints
     Route::get('/auth/registration-config', [AuthController::class, 'registrationConfig']);
-    Route::post('/auth/register', [AuthController::class, 'register']);
-    Route::post('/auth/login', [AuthController::class, 'login']);
+    Route::post('/auth/register', [AuthController::class, 'register'])->middleware(['security.ip', 'throttle:security-registration']);
+    Route::post('/auth/login', [AuthController::class, 'login'])->middleware(['security.ip', 'throttle:security-login']);
     Route::post('/auth/logout', [AuthController::class, 'logout'])->middleware(['auth:sanctum', 'active.user']);
     Route::post('/auth/end-impersonation', [AuthController::class, 'endImpersonation'])->middleware('auth:sanctum');
-    Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword']);
-    Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
-    Route::get('/auth/activate', [AuthController::class, 'activateAccount']);
-    Route::post('/auth/resend-activation', [AuthController::class, 'resendActivation']);
+    Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])
+        ->middleware(['security.ip', 'throttle:security-password_reset_request']);
+    Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])
+        ->middleware(['security.ip', 'throttle:security-password_reset_completion']);
+    Route::post('/auth/activate', [AuthController::class, 'activateAccount'])->middleware(['security.ip', 'throttle:security-verification']);
+    Route::post('/auth/resend-activation', [AuthController::class, 'resendActivation'])->middleware(['security.ip', 'throttle:security-verification']);
     Route::get('/profile-pictures/{path}', [AuthController::class, 'profilePicture'])
         ->where('path', 'profile-pictures/.*')
         ->middleware('throttle:120,1');
@@ -97,16 +80,20 @@ Route::prefix('v1')->group(function () {
     Route::post('/behavior/cart-snapshot', [BehaviorEventController::class, 'syncCartSnapshot'])->middleware('throttle:120,1');
     Route::post('/behavior/cart-event', [BehaviorEventController::class, 'trackCartEvent'])->middleware('throttle:180,1');
     Route::post('/behavior/favorite-event', [BehaviorEventController::class, 'trackFavoriteEvent'])->middleware('throttle:120,1');
-    Route::get('/behavior/price-alert-subscriptions', [PriceAlertSubscriptionController::class, 'index'])->middleware('throttle:60,1');
-    Route::post('/behavior/price-alert-subscriptions', [PriceAlertSubscriptionController::class, 'upsert'])->middleware('throttle:60,1');
-    Route::delete('/behavior/price-alert-subscriptions/{productId}', [PriceAlertSubscriptionController::class, 'deactivate'])->middleware('throttle:60,1');
+    Route::get('/behavior/price-alert-subscriptions', [PriceAlertSubscriptionController::class, 'index'])
+        ->middleware('throttle:security-price_alert');
+    Route::post('/behavior/price-alert-subscriptions', [PriceAlertSubscriptionController::class, 'upsert'])
+        ->middleware('throttle:security-price_alert');
+    Route::delete('/behavior/price-alert-subscriptions/{productId}', [PriceAlertSubscriptionController::class, 'deactivate'])
+        ->middleware('throttle:security-price_alert');
     Route::get('/behavior/email-preferences', [EmailPreferenceController::class, 'show'])->middleware(['auth:sanctum', 'active.user', 'throttle:60,1']);
     Route::put('/behavior/email-preferences', [EmailPreferenceController::class, 'update'])->middleware(['auth:sanctum', 'active.user', 'throttle:60,1']);
     // GET only shows a confirmation page: mail security scanners open every
     // link in a message, so a GET must never change preferences. POST applies
     // the change (also used by RFC 8058 one-click List-Unsubscribe-Post).
     Route::get('/behavior/unsubscribe/{token}', [EmailPreferenceController::class, 'confirmUnsubscribe'])->middleware('throttle:30,1');
-    Route::post('/behavior/unsubscribe/{token}', [EmailPreferenceController::class, 'unsubscribe'])->middleware('throttle:30,1');
+    Route::post('/behavior/unsubscribe/{token}', [EmailPreferenceController::class, 'unsubscribe'])
+        ->middleware('throttle:security-email_unsubscribe');
 
     // Reviews endpoints (public read, auth write)
     Route::get('/products/reviews/stats', [ReviewController::class, 'stats']);
@@ -128,7 +115,8 @@ Route::prefix('v1')->group(function () {
         Route::post('/quotes', [QuoteOrderInvoiceController::class, 'createQuote']);
         Route::post('/shares/product', [QuoteOrderInvoiceController::class, 'shareProduct']);
         Route::post('/shares/cart', [QuoteOrderInvoiceController::class, 'shareCart']);
-        Route::post('/shares/cart/send-email', [QuoteOrderInvoiceController::class, 'sendCartShareEmail']);
+        Route::post('/shares/cart/send-email', [QuoteOrderInvoiceController::class, 'sendCartShareEmail'])
+            ->middleware('throttle:security-cart_share_email');
         Route::get('/shares/cart/{messageId}', [QuoteOrderInvoiceController::class, 'getSharedCart']);
         Route::get('/quotes/{quoteId}', [QuoteOrderInvoiceController::class, 'getQuote']);
         Route::get('/quotes/{quoteId}/pdf', [QuoteOrderInvoiceController::class, 'downloadQuotePdf']);
@@ -152,10 +140,12 @@ Route::prefix('v1')->group(function () {
         Route::get('/invoices/{invoiceNumber}', [QuoteOrderInvoiceController::class, 'getInvoice']);
         Route::get('/invoices/{invoiceNumber}/pdf', [QuoteOrderInvoiceController::class, 'downloadInvoicePdf']);
         Route::post('/invoices/combine', [QuoteOrderInvoiceController::class, 'combineInvoices']);
-        Route::post('/invoices/{invoiceNumber}/pay', [QuickBooksPaymentController::class, 'createInvoiceCheckoutSession']);
-        Route::post('/invoices/{invoiceNumber}/pay-default', [QuickBooksPaymentController::class, 'payInvoiceWithDefaultCard']);
-        Route::post('/invoices/pay-multiple', [QuickBooksPaymentController::class, 'createBulkInvoiceCheckoutSession']);
-        Route::post('/invoices/pay-multiple-default', [QuickBooksPaymentController::class, 'payBulkInvoicesWithDefaultCard']);
+        Route::middleware(\App\Http\Middleware\EnsurePaymentsEnabled::class)->group(function () {
+            Route::post('/invoices/{invoiceNumber}/pay', [QuickBooksPaymentController::class, 'createInvoiceCheckoutSession']);
+            Route::post('/invoices/{invoiceNumber}/pay-default', [QuickBooksPaymentController::class, 'payInvoiceWithDefaultCard']);
+            Route::post('/invoices/pay-multiple', [QuickBooksPaymentController::class, 'createBulkInvoiceCheckoutSession']);
+            Route::post('/invoices/pay-multiple-default', [QuickBooksPaymentController::class, 'payBulkInvoicesWithDefaultCard']);
+        });
     });
 
     // Saved payment methods (protected)
@@ -193,6 +183,28 @@ Route::prefix('v1')->group(function () {
 
     // Admin endpoints (protected & requires admin role)
     Route::middleware(['auth:sanctum', 'active.user', 'admin.role'])->group(function () {
+        Route::get('/admin/security/overview', [\App\Http\Controllers\SecurityCenterController::class, 'overview']);
+        Route::post('/admin/security/events/search', [\App\Http\Controllers\SecurityCenterController::class, 'history']);
+        Route::post('/admin/security/sessions/search', [\App\Http\Controllers\SecurityCenterController::class, 'sessions']);
+        Route::delete('/admin/security/sessions/{id}', [\App\Http\Controllers\SecurityCenterController::class, 'revokeSession'])->whereNumber('id');
+        Route::post('/admin/security/accounts/{id}/revoke-tokens', [\App\Http\Controllers\SecurityCenterController::class, 'revokeAccountTokens'])->whereNumber('id');
+        Route::get('/admin/security/incidents', [\App\Http\Controllers\SecurityIncidentController::class, 'index']);
+        Route::post('/admin/security/incidents', [\App\Http\Controllers\SecurityIncidentController::class, 'store']);
+        Route::get('/admin/security/incidents/{id}/entries', [\App\Http\Controllers\SecurityIncidentController::class, 'entries'])->whereNumber('id');
+        Route::post('/admin/security/incidents/{id}/entries', [\App\Http\Controllers\SecurityIncidentController::class, 'update'])->whereNumber('id');
+        Route::get('/admin/security/domain-policies', [\App\Http\Controllers\SecurityDomainPolicyController::class, 'index']);
+        Route::put('/admin/security/domain-policies', [\App\Http\Controllers\SecurityDomainPolicyController::class, 'update']);
+        Route::get('/admin/security/domain-feed-status', [\App\Http\Controllers\SecurityDomainPolicyController::class, 'feedStatus']);
+        Route::get('/admin/security/domain-policy-history', [\App\Http\Controllers\SecurityDomainPolicyController::class, 'history']);
+        Route::get('/admin/security/ip-restrictions', [\App\Http\Controllers\SecurityIpRestrictionController::class, 'index']);
+        Route::post('/admin/security/ip-restrictions', [\App\Http\Controllers\SecurityIpRestrictionController::class, 'store']);
+        Route::post('/admin/security/ip-restrictions/{id}/revoke', [\App\Http\Controllers\SecurityIpRestrictionController::class, 'revoke'])->whereNumber('id');
+        Route::get('/admin/security/alerts', [\App\Http\Controllers\SecurityAlertController::class, 'index']);
+        Route::get('/admin/security/alerts/{id}/acknowledgements', [\App\Http\Controllers\SecurityAlertController::class, 'acknowledgements'])->whereNumber('id');
+        Route::post('/admin/security/alerts/{id}/acknowledge', [\App\Http\Controllers\SecurityAlertController::class, 'acknowledge'])->whereNumber('id');
+        Route::get('/admin/security/alert-settings', [\App\Http\Controllers\SecurityAlertController::class, 'settings']);
+        Route::put('/admin/security/alert-settings', [\App\Http\Controllers\SecurityAlertController::class, 'updateSettings']);
+        Route::get('/admin/security/alert-settings/history', [\App\Http\Controllers\SecurityAlertController::class, 'settingsHistory']);
         // Dashboard stats
         Route::get('/admin/dashboard/stats', [AdminController::class, 'getDashboardStats']);
         Route::get('/admin/products', [AdminImportedProductController::class, 'all']);
@@ -213,6 +225,7 @@ Route::prefix('v1')->group(function () {
         
         // Customer management
         Route::get('/admin/customers', [AdminController::class, 'getCustomers']);
+        Route::get('/admin/customer-companies', [AdminController::class, 'getCustomerCompanies']);
         Route::post('/admin/customers/invite', [AdminController::class, 'inviteCustomerUser']);
         Route::put('/admin/customers/users/{userId}', [AdminController::class, 'updateCustomerUser']);
         Route::post('/admin/customers/users/{userId}/special-pricing', [AdminController::class, 'setUserSpecialPricing']);

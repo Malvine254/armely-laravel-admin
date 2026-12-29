@@ -18,6 +18,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'active.user' => \App\Http\Middleware\EnsureUserIsActive::class,
             'admin.role' => \App\Http\Middleware\EnsureUserIsAdmin::class,
+            'security.ip' => \App\Http\Middleware\RestrictSecurityIp::class,
         ]);
 
         $middleware->web(append: [
@@ -46,6 +47,11 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withSchedule(function (Schedule $schedule): void {
+        $schedule->command('security:detect-suspicious-activity')
+            ->everyFiveMinutes()
+            ->name('detect-security-activity')
+            ->withoutOverlapping();
+
         $schedule->job(\App\Jobs\CheckExpiringQuotesJob::class)
             ->hourly()
             ->name('check-expiring-quotes')

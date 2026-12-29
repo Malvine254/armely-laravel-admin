@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\CustomerIntelligenceService;
 use App\Services\MarketingDecisionEngine;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -76,6 +77,17 @@ class AiMarketingFoundationTest extends TestCase
             $table->boolean('is_storefront_curated')->default(false);
             $table->timestamps();
         });
+    }
+
+    public function test_profile_freshness_defaults_to_creation_time(): void
+    {
+        $user = $this->createEligibleUser();
+        $id = DB::table('marketing_customer_profiles')->insertGetId([
+            'user_id' => $user->id,
+            'features' => '{}',
+        ]);
+
+        $this->assertNotNull(DB::table('marketing_customer_profiles')->where('id', $id)->value('data_freshness_at'));
     }
 
     public function test_personalized_recommendation_campaign_is_disabled_by_default(): void

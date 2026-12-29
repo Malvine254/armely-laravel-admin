@@ -3,10 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\SuppressionEvent;
+use App\Services\SecurityEventRecorder;
 use App\Services\UserEmailPreferenceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 
 class EmailPreferenceController extends Controller
 {
@@ -149,9 +151,30 @@ class EmailPreferenceController extends Controller
         );
     }
 
-    public function unsubscribe(string $token, Request $request, UserEmailPreferenceService $service): JsonResponse|Response
+    public function unsubscribe(
+        string $token,
+        Request $request,
+        UserEmailPreferenceService $service,
+        SecurityEventRecorder $securityEvents
+    ): JsonResponse|Response
     {
-        $result = $service->applyUnsubscribeToken($token, $request->ip());
+        $result = DB::transaction(function () use ($token, $request, $service, $securityEvents): ?array {
+            $securityEvents->record($request, 'email_unsubscribe.attempted');
+            $result = $service->applyUnsubscribeToken($token, $request->ip());
+
+            if ($result === null) {
+                $securityEvents->record($request, 'email_unsubscribe.failed');
+            } else {
+                $securityEvents->record(
+                    $request,
+                    'email_unsubscribe.succeeded',
+                    (int) $result['user_id'],
+                    (string) $result['email']
+                );
+            }
+
+            return $result;
+        });
         $wantsHtml = !$request->expectsJson() && $request->has('confirm');
 
         if (!$result) {

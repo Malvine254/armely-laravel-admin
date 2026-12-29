@@ -21,12 +21,15 @@ use App\Services\NotificationService;
 use App\Services\InvoiceService;
 use App\Services\CustomerPricingService;
 use App\Services\AzureGraphMailService;
+use App\Services\SecurityEventRecorder;
 use App\Support\FrontendUrl;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Validation\ValidationException;
 
 class QuoteOrderInvoiceController extends Controller
 {
@@ -413,20 +416,27 @@ class QuoteOrderInvoiceController extends Controller
         }
 
         $paymentUrl = null;
-        $candidates = [
-            $rawData['quickbooks_checkout_url'] ?? null,
-            $rawData['quickbooks_payment_url'] ?? null,
-            $rawData['hosted_payment_url'] ?? null,
-            $rawData['hosted_invoice_url'] ?? null,
-            $rawData['payment_url'] ?? null,
+        $urlKeys = [
+            'quickbooks_checkout_url',
+            'quickbooks_payment_url',
+            'hosted_payment_url',
+            'hosted_invoice_url',
+            'payment_url',
         ];
 
-        foreach ($candidates as $candidate) {
-            $value = trim((string) ($candidate ?? ''));
-            if ($value !== '' && filter_var($value, FILTER_VALIDATE_URL)) {
-                $paymentUrl = $value;
-                break;
+        if (config('payments.enabled') === true) {
+            foreach ($urlKeys as $key) {
+                $value = trim((string) ($rawData[$key] ?? ''));
+                if ($value !== '' && filter_var($value, FILTER_VALIDATE_URL)) {
+                    $paymentUrl = $value;
+                    break;
+                }
             }
+        } elseif (array_key_exists('raw_data', $invoice->getAttributes())) {
+            foreach ($urlKeys as $key) {
+                unset($rawData[$key]);
+            }
+            $invoice->setAttribute('raw_data', $rawData);
         }
 
         $invoice->setAttribute('payment_provider', $provider);
@@ -698,9 +708,12 @@ class QuoteOrderInvoiceController extends Controller
         ]);
     }
 
-    public function sendCartShareEmail(Request $request): JsonResponse
+    public function sendCartShareEmail(Request $request, SecurityEventRecorder $securityEvents): JsonResponse
     {
         $user = $request->user();
+        if ($response = $this->ensureWriteAccess($user)) {
+            return $response;
+        }
 
         $validated = $request->validate([
             'to_email'   => ['required', 'email', 'max:255'],
@@ -713,18 +726,42 @@ class QuoteOrderInvoiceController extends Controller
         $shareUrl  = trim($validated['share_url']);
         $note      = trim((string) ($validated['note'] ?? ''));
         $itemCount = max(1, (int) ($validated['item_count'] ?? 1));
-        $senderName = $user ? trim((string) $user->name) : config('app.name', 'Armely');
+        $senderName = trim((string) $user->name);
 
+        $securityEvents->record($request, 'email_share.attempted', (int) $user->id, $toEmail);
+
+        $prefix = FrontendUrl::base() . '/share/cart/public/';
+        $pattern = '/\A' . preg_quote($prefix, '/') . '([a-f0-9]{40})\z/';
+        $share = preg_match($pattern, $shareUrl, $matches)
+            ? Cache::get($this->publicCartShareCacheKey($matches[1]))
+            : null;
+        if (!is_array($share) || !isset($share['shared_by_user_id'])
+            || (int) $share['shared_by_user_id'] !== (int) $user->id
+            || ($share['share_type'] ?? null) !== 'cart_public') {
+            $securityEvents->record($request, 'email_share.invalid_link', (int) $user->id, $toEmail);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'The shared cart link is invalid, expired, or not yours.',
+            ], 422);
+        }
+
+        $shareUrl = $this->buildPublicCartShareUrl($matches[1]);
         $graphMail = app(AzureGraphMailService::class);
         $sent = $graphMail->sendCartShareEmail($toEmail, $senderName, $shareUrl, $itemCount, $note);
 
         if (!$sent) {
-            Log::error('CartShareEmail failed via Graph API', ['to' => $toEmail]);
+            $securityEvents->record($request, 'email_share.failed', (int) $user->id, $toEmail);
+            Log::error('CartShareEmail failed via Graph API', [
+                'recipient_hash' => $securityEvents->accountHash($toEmail),
+            ]);
             return response()->json([
                 'success' => false,
                 'message' => 'Failed to send the email. Please try again later.',
             ], 500);
         }
+
+        $securityEvents->record($request, 'email_share.succeeded', (int) $user->id, $toEmail);
 
         return response()->json([
             'success' => true,
@@ -857,8 +894,8 @@ class QuoteOrderInvoiceController extends Controller
 
             $validated = $request->validate([
                 'items' => 'required|array|min:1',
-                'items.*.product_id' => 'required|integer',
-                'items.*.quantity' => 'required|integer|min:1',
+                'items.*.product_id' => 'required|integer|min:1',
+                'items.*.quantity' => 'required|integer|min:1|max:2147483647',
                 'description' => 'nullable|string',
                 'revised_from_quote_id' => 'nullable|string|max:255',
             ]);
@@ -895,7 +932,7 @@ class QuoteOrderInvoiceController extends Controller
             $enrichedItems = [];
             $baseSubtotal = 0.0;
 
-            foreach ($validated['items'] as $item) {
+            foreach ($validated['items'] as $index => $item) {
                 $productId = (int) $item['product_id'];
                 $qty = max(1, (int) $item['quantity']);
 
@@ -909,37 +946,47 @@ class QuoteOrderInvoiceController extends Controller
                     ->orderByDesc('id')
                     ->first();
 
-                $baseUnitPrice = 0.0;
-                if ($product) {
-                    // Customer quotes always use retail price — never cost/base price.
-                    // MSRP/list fields are reference-only and never determine charges.
-                    $supplierUnitPrice = (float) ($product->base_price ?? 0);
-                    if ($supplierUnitPrice <= 0) {
-                        $supplierUnitPrice = (float) ($product->live_price ?? 0);
-                    }
-
-                    $activeOfferPrice = (bool) $product->is_on_sale
-                        && in_array((string) ($product->offer_source ?? ''), [
-                            'manual',
-                            'verified_tdsynnex_special',
-                            'tdsynnex_price_drop',
-                        ], true)
-                        && (float) ($product->sale_price ?? 0) > 0
-                        && (float) $product->sale_price < OfferPricing::regularPrice($product)
-                            ? (float) $product->sale_price
-                            : 0.0;
-
-                    if ($supplierUnitPrice > 0) {
-                        $baseUnitPrice = $activeOfferPrice > 0 ? $activeOfferPrice : $supplierUnitPrice;
-                        $baseUnitPrice = $this->customerPricingService->applyDiscountPercent(
-                            $baseUnitPrice,
-                            $specialPricingPercent
-                        );
-                    }
+                if (!$product) {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.product_id" => 'The selected product is not available in the catalog.',
+                    ]);
                 }
+
+                // Customer quotes always use retail price — never cost/base price.
+                // MSRP/list fields are reference-only and never determine charges.
+                $supplierUnitPrice = (float) ($product->base_price ?? 0);
+                if ($supplierUnitPrice <= 0) {
+                    $supplierUnitPrice = (float) ($product->live_price ?? 0);
+                }
+                if (!is_finite($supplierUnitPrice) || $supplierUnitPrice <= 0) {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.product_id" => 'The selected product does not have a valid price.',
+                    ]);
+                }
+
+                $activeOfferPrice = (bool) $product->is_on_sale
+                    && in_array((string) ($product->offer_source ?? ''), [
+                        'manual',
+                        'verified_tdsynnex_special',
+                        'tdsynnex_price_drop',
+                    ], true)
+                    && (float) ($product->sale_price ?? 0) > 0
+                    && (float) $product->sale_price < OfferPricing::regularPrice($product)
+                        ? (float) $product->sale_price
+                        : 0.0;
+
+                $baseUnitPrice = $this->customerPricingService->applyDiscountPercent(
+                    $activeOfferPrice > 0 ? $activeOfferPrice : $supplierUnitPrice,
+                    $specialPricingPercent
+                );
 
                 $lineBase = round($baseUnitPrice * $qty, 2);
                 $baseSubtotal = round($baseSubtotal + $lineBase, 2);
+                if (!is_finite($baseSubtotal) || $baseSubtotal > 9999999999999.99) {
+                    throw ValidationException::withMessages([
+                        'items' => 'The quote total exceeds the supported amount.',
+                    ]);
+                }
 
                 $enrichedItems[] = [
                     'product_id' => $productId,
@@ -955,6 +1002,11 @@ class QuoteOrderInvoiceController extends Controller
             $subtotal = $baseSubtotal;
             $taxAmount = round(($subtotal * ((float) $pricing['tax_rate_percent'])) / 100, 2);
             $totalAmount = round($subtotal + $taxAmount, 2);
+            if (!is_finite($taxAmount) || !is_finite($totalAmount) || $totalAmount > 9999999999999.99) {
+                throw ValidationException::withMessages([
+                    'items' => 'The quote total exceeds the supported amount.',
+                ]);
+            }
             $assignedShippingAmount = round((float) ($user->assigned_shipping_amount ?? 0), 2);
             $shippingAmount = $assignedShippingAmount > 0
                 ? $assignedShippingAmount
@@ -1019,6 +1071,8 @@ class QuoteOrderInvoiceController extends Controller
                 'message' => 'Quote submitted for admin approval',
                 'data' => $quote,
             ], 201);
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Failed to create quote: ' . $e->getMessage());
             return response()->json([
@@ -2148,6 +2202,7 @@ class QuoteOrderInvoiceController extends Controller
      */
     public function combineInvoices(Request $request): JsonResponse
     {
+        $transactionStarted = false;
         try {
             $user = $request->user();
 
@@ -2162,26 +2217,26 @@ class QuoteOrderInvoiceController extends Controller
 
             $invoiceNumbers = array_values(array_unique(array_map('trim', $validated['invoice_numbers'])));
 
+            DB::beginTransaction();
+            $transactionStarted = true;
             $sourceInvoices = Invoice::where('user_id', $user->id)
                 ->whereIn('invoice_number', $invoiceNumbers)
-                ->get();
+                ->orderBy('id')->lockForUpdate()->get();
 
             if ($sourceInvoices->count() !== count($invoiceNumbers)) {
+                DB::rollBack();
+                $transactionStarted = false;
                 return response()->json([
                     'success' => false,
                     'message' => 'Some selected invoices were not found.',
                 ], 404);
             }
 
-            $payable = $sourceInvoices->filter(function (Invoice $invoice) {
-                if (in_array($invoice->status, ['paid', 'cancelled', 'merged'], true)) {
-                    return false;
-                }
+            $payable = $sourceInvoices->filter(fn (Invoice $invoice) => $invoice->isPayable())->values();
 
-                return max(0, (float)$invoice->total_amount - (float)$invoice->paid_amount) > 0;
-            })->values();
-
-            if ($payable->count() < 2) {
+            if ($payable->count() < 2 || $payable->count() !== $sourceInvoices->count()) {
+                DB::rollBack();
+                $transactionStarted = false;
                 return response()->json([
                     'success' => false,
                     'message' => 'Select at least two unpaid invoices to combine.',
@@ -2257,6 +2312,8 @@ class QuoteOrderInvoiceController extends Controller
             }
 
             $this->bumpInvoiceSummaryVersion((int) $user->id);
+            DB::commit();
+            $transactionStarted = false;
 
             return response()->json([
                 'success' => true,
@@ -2267,12 +2324,16 @@ class QuoteOrderInvoiceController extends Controller
                     'product_count' => count($combinedItems),
                 ],
             ]);
-        } catch (\Exception $e) {
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            if ($transactionStarted) {
+                DB::rollBack();
+            }
             Log::error('Failed to combine invoices: ' . $e->getMessage());
             return response()->json([
                 'success' => false,
                 'message' => 'Failed to combine invoices',
-                'error' => $e->getMessage(),
             ], 500);
         }
     }

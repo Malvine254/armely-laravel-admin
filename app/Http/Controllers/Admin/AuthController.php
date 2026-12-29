@@ -13,6 +13,7 @@ use App\Models\Admin;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Database\QueryException;
+use App\Services\SecurityEventRecorder;
 
 class AuthController extends Controller
 {
@@ -43,7 +44,7 @@ class AuthController extends Controller
             return redirect('/admin/dashboard');
         }
 
-        Log::warning('Admin login failed', ['email' => $credentials['email']]);
+        Log::warning('Admin login failed.');
         return back()->withErrors([
             'email' => 'Unable to sign in with the provided credentials.',
         ])->onlyInput('email');
@@ -63,7 +64,7 @@ class AuthController extends Controller
         return view('admin.auth.reset');
     }
 
-    public function sendResetLink(Request $request)
+    public function sendResetLink(Request $request, SecurityEventRecorder $recorder)
     {
         $request->validate([
             'email' => 'required|email:rfc,dns,filter|exists:admin,email',
@@ -72,6 +73,7 @@ class AuthController extends Controller
         ]);
 
         $email = AzureMailService::normalizeEmail((string) $request->email);
+        $recorder->record($request, 'password_reset.requested', null, $email);
         if (!AzureMailService::isDeliverableEmail($email)) {
             return back()->withErrors(['email' => 'Please provide a valid email that can receive messages.'])->withInput();
         }
@@ -116,7 +118,7 @@ class AuthController extends Controller
         ]);
     }
 
-    public function resetPassword(Request $request)
+    public function resetPassword(Request $request, SecurityEventRecorder $recorder)
     {
         $request->validate([
             'token' => 'required',
@@ -125,7 +127,7 @@ class AuthController extends Controller
         ]);
 
         $resetTable = config('auth.passwords.admins.table');
-        $reset = DB::transaction(function () use ($resetTable, $request) {
+        $reset = DB::transaction(function () use ($resetTable, $request, $recorder) {
             $passwordReset = DB::table($resetTable)
                 ->where('email', $request->email)
                 ->lockForUpdate()
@@ -142,6 +144,7 @@ class AuthController extends Controller
             $admin->setRememberToken(Str::random(60));
             $admin->save();
             DB::table($resetTable)->where('email', $request->email)->delete();
+            $recorder->record($request, 'password_reset.completed', null, (string) $request->email);
 
             return true;
         });

@@ -16,7 +16,7 @@ return new class extends Migration
             $table->text('summary')->nullable();
             $table->decimal('confidence', 4, 3)->nullable();
             $table->timestamp('last_activity_at')->nullable()->index();
-            $table->timestamp('data_freshness_at')->index();
+            $table->timestamp('data_freshness_at')->useCurrent()->index();
             $table->timestamps();
         });
 

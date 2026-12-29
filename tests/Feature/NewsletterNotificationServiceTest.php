@@ -20,6 +20,7 @@ class NewsletterNotificationServiceTest extends TestCase
 
         $this->setEnvValue('NO_REPLY_EMAIL', 'sender@example.com');
         $this->setEnvValue('ADMIN_EMAIL', 'env-admin@example.com');
+        config(['mail.from.address' => 'sender@example.com']);
 
         $this->prepareSchema();
 
@@ -49,7 +50,7 @@ class NewsletterNotificationServiceTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_blog_and_case_study_updates_notify_subscribers_and_active_admins(): void
+    public function test_new_content_notifies_subscribers_and_active_admins_but_edits_do_not(): void
     {
         DB::table('newsletter_subscribers')->insert([
             'email' => 'subscriber@example.com',
@@ -98,6 +99,7 @@ class NewsletterNotificationServiceTest extends TestCase
 
         DB::table('blogs')->insert([
             'id' => 1,
+            'blog_id' => 1,
             'title' => 'Original Blog Title',
             'body' => 'Original body.',
         ]);
@@ -111,6 +113,13 @@ class NewsletterNotificationServiceTest extends TestCase
         ]));
 
         $this->assertTrue((bool) $blogResponse->getData()->success);
+        $this->assertCount(0, $this->mailer->sent);
+
+        $newBlogResponse = $controller->storeOrUpdateBlog(Request::create('/admin/tables/blogs', 'POST', [
+            'title' => 'New Blog Title',
+            'body' => 'A new article that should trigger notifications.',
+        ]));
+        $this->assertTrue((bool) $newBlogResponse->getData()->success);
 
         $caseStudyResponse = $controller->storeOrUpdateCaseStudy(Request::create('/admin/tables/case-studies', 'POST', [
             'category' => 'Healthcare',
@@ -122,20 +131,21 @@ class NewsletterNotificationServiceTest extends TestCase
 
         $sent = $this->mailer->sent;
 
-        $this->assertCount(8, $sent);
+        $this->assertCount(10, $sent);
         $this->assertSame('sender@example.com', $sent[0]['fromEmail']);
 
         $bySubject = collect($sent)->groupBy('subject');
-        $this->assertTrue($bySubject->has('Armely blog update: Updated Blog Title'));
+        $this->assertTrue($bySubject->has('Armely blog update: New Blog Title'));
         $this->assertTrue($bySubject->has('Armely case study: Modern Claims Intake'));
 
-        $blogRecipients = $bySubject['Armely blog update: Updated Blog Title']->pluck('toEmail')->sort()->values()->all();
+        $blogRecipients = $bySubject['Armely blog update: New Blog Title']->pluck('toEmail')->sort()->values()->all();
         $caseStudyRecipients = $bySubject['Armely case study: Modern Claims Intake']->pluck('toEmail')->sort()->values()->all();
 
         $expectedRecipients = [
             'admin-table@example.com',
             'ask.me@armely.com',
             'env-admin@example.com',
+            'info@armely.com',
             'subscriber@example.com',
         ];
 
@@ -144,6 +154,16 @@ class NewsletterNotificationServiceTest extends TestCase
         $this->assertSame(1, DB::table('newsletter_subscribers')->where('status', 'active')->whereNotNull('last_notified_at')->count());
         $this->assertSame(1, DB::table('newsletter_subscribers')->where('email', 'subscriber@example.com')->whereNotNull('last_notified_at')->count());
         $this->assertSame(0, DB::table('newsletter_subscribers')->where('email', 'unsubscribed@example.com')->whereNotNull('last_notified_at')->count());
+
+        $caseStudyId = $caseStudyResponse->getData()->data->id;
+        $updated = $controller->storeOrUpdateCaseStudy(Request::create('/admin/tables/case-studies', 'POST', [
+            'id' => $caseStudyId,
+            'category' => 'Healthcare',
+            'title' => 'Edited Claims Intake',
+            'body' => 'An editorial change.',
+        ]));
+        $this->assertTrue((bool) $updated->getData()->success);
+        $this->assertCount(10, $this->mailer->sent);
     }
 
     private function prepareSchema(): void
@@ -179,6 +199,7 @@ class NewsletterNotificationServiceTest extends TestCase
 
         Schema::create('blogs', function (Blueprint $table) {
             $table->id();
+            $table->unsignedBigInteger('blog_id')->unique()->nullable();
             $table->string('title')->nullable();
             $table->text('body')->nullable();
             $table->timestamps();

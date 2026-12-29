@@ -88,6 +88,7 @@ class RouteRegistrationTest extends TestCase
 
     public function test_removed_public_pages_and_legacy_security_paths_are_restored(): void
     {
+        $this->prepareSecurityEventSchema();
         $this->get(route('help'))->assertOk()->assertSee('Mela Meeting Assistant Help Center');
         $this->get('/mela')->assertRedirect('/mela-meeting-assistant');
 

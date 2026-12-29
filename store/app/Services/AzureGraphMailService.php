@@ -193,54 +193,6 @@ class AzureGraphMailService
         return $this->sendEmail($recipientEmail, $subject, $html, $text);
     }
 
-    public function sendCustomerInviteEmail(\App\Models\User $user, string $plainPassword): bool
-    {
-        if (!$this->isConfigured()) {
-            return false;
-        }
-
-        $safeName = e($user->name ?: 'there');
-        $safeEmail = e($user->email);
-        $companyName = e($user->company->name ?? '');
-        $companyRow = $companyName
-            ? "<tr><td style='padding:6px 0;color:#64748b'>Company</td><td style='padding:6px 0 6px 16px;font-weight:600'>{$companyName}</td></tr>"
-            : '';
-        $safePassword = e($plainPassword);
-        $loginUrl = $this->frontendUrl() . '/login';
-        $appName = e(config('app.name', 'Armely Store'));
-        $subject = "Your {$appName} Account Invitation";
-
-        $html = $this->buildModernNotificationEmail(
-            'Your Customer Account Is Ready',
-            "
-                <p style='margin:0 0 14px;font-size:16px;color:#1f2937'>Hello {$safeName},</p>
-                <p style='margin:0 0 16px;color:#475569'>An Armely customer account has been created for you. Use these temporary credentials to sign in.</p>
-                <div style='background:#edf3fb;border:1px solid #d9e6f7;border-radius:10px;padding:16px;margin:16px 0'>
-                    <table style='border-collapse:collapse;width:100%'>
-                        <tr><td style='padding:6px 0;color:#64748b'>Email</td><td style='padding:6px 0 6px 16px;font-weight:600'>{$safeEmail}</td></tr>
-                        <tr><td style='padding:6px 0;color:#64748b'>Temporary Password</td><td style='padding:6px 0 6px 16px;font-weight:700;font-family:Consolas,monospace'>{$safePassword}</td></tr>
-                        {$companyRow}
-                    </table>
-                </div>
-                <div style='background:#fff8e1;border:1px solid #f6c948;border-radius:8px;padding:12px;margin-bottom:8px'>
-                    <p style='margin:0;color:#92400e;font-size:13px'><strong>Action required:</strong> this password expires in 48 hours and must be changed at first sign-in.</p>
-                </div>
-            ",
-            'Sign In',
-            $loginUrl,
-            'If you were not expecting this invitation, please contact support immediately.'
-        );
-
-        $text = "Hello {$user->name},\n\n"
-            . "An Armely customer account has been created for you.\n"
-            . "Email: {$user->email}\n"
-            . "Temporary password: {$plainPassword}\n"
-            . "Sign in: {$this->frontendUrl()}/login\n\n"
-            . "This temporary password expires in 48 hours. You will be asked to change it after signing in.";
-
-        return $this->sendEmail($user->email, $subject, $html, $text);
-    }
-
     public function sendAdminInviteEmail(\App\Models\User $user, string $plainPassword): bool
     {
         if (!$this->isConfigured()) {
@@ -340,14 +292,14 @@ class AzureGraphMailService
             'Account Approved',
             "
                 <p style='margin:0 0 14px;font-size:16px;color:#1f2937'>Hello {$safeName},</p>
-                <p style='margin:0 0 16px;color:#475569'>Great news. Your <strong>{$appName}</strong> account has been approved and is now active.</p>
+                <p style='margin:0 0 16px;color:#475569'>Your <strong>{$appName}</strong> account approval has been recorded.</p>
                 <div style='background:#edf3fb;border:1px solid #d9e6f7;border-radius:10px;padding:16px;margin:16px 0'>
                     <table style='border-collapse:collapse;width:100%'>
                         <tr><td style='padding:4px 0;color:#64748b'>Account</td><td style='padding:4px 0 4px 16px;font-weight:600'>{$safeEmail}</td></tr>
                         {$companyRow}
                     </table>
                 </div>
-                <p style='margin:0;color:#475569'>You can now request quotes, place orders, track shipments, and manage invoices from your dashboard.</p>
+                <p style='margin:0;color:#475569'>Access to quotes, orders, shipments and invoices requires both a verified email address and an approved company.</p>
             ",
             'Log In To Your Account',
             $loginUrl,
@@ -361,6 +313,7 @@ class AzureGraphMailService
             . "Great news — your {$appName} account has been approved!\n\n"
             . "Account: {$user->email}\n"
             . ($companyName ? "Company: {$user->company->name}\n" : '')
+            . "\nAccess requires both a verified email address and an approved company.\n"
             . "\nLog in here: {$loginUrl}\n\n"
             . "Questions? Contact {$supportEmail}";
 
@@ -458,7 +411,7 @@ class AzureGraphMailService
         return $this->sendEmail($user->email, $subject, $html, $text);
     }
 
-    public function sendNewUserRegistrationAdminEmails(\App\Models\User $user, ?\App\Models\Company $company = null, bool $isNewCompany = false): bool
+    public function sendNewUserRegistrationAdminEmails(\App\Models\User $user, ?\App\Models\Company $company = null, bool $isNewCompany = false, ?string $requestedCompanyName = null): bool
     {
         if (!$this->isConfigured()) {
             return false;
@@ -468,10 +421,10 @@ class AzureGraphMailService
 
         $safeUserName = e($user->name ?: 'New user');
         $safeUserEmail = e($user->email ?: 'N/A');
-        $safeCompanyName = e($company?->name ?: 'Unknown company');
+        $safeCompanyName = e($company?->name ?: ($requestedCompanyName ?: 'Unknown company'));
         $safeCompanyDomain = e($company?->domain ?: 'N/A');
         $safeRole = e((string) ($user->role ?: 'buyer'));
-        $safeApprovalType = $isNewCompany ? 'New company registration' : 'New user on existing company';
+        $safeApprovalType = $company ? ($isNewCompany ? 'New company registration' : 'New user on existing company') : 'Company membership request';
         $adminUrl = $this->frontendUrl() . '/admin/customers';
 
         $summaryHtml = $this->buildQuoteSummaryCard([
@@ -501,10 +454,10 @@ class AzureGraphMailService
         $text = "A new customer registration needs review.\n\n"
             . "Registrant: {$user->name}\n"
             . "Email: {$user->email}\n"
-            . "Company: " . ($company?->name ?? 'Unknown company') . "\n"
+            . "Company: " . ($company?->name ?? $requestedCompanyName ?? 'Unknown company') . "\n"
             . "Domain: " . ($company?->domain ?? 'N/A') . "\n"
             . "Requested role: " . ($user->role ?? 'buyer') . "\n"
-            . 'Registration type: ' . ($isNewCompany ? 'New company registration' : 'New user on existing company') . "\n"
+            . 'Registration type: ' . ($company ? ($isNewCompany ? 'New company registration' : 'New user on existing company') : 'Company membership request') . "\n"
             . "Review: {$adminUrl}";
 
         $sent = false;

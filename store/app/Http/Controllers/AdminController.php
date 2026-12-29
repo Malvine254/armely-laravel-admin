@@ -1200,7 +1200,7 @@ class AdminController extends Controller
             $sortBy = $request->get('sortBy', 'newest');
 
             $query = User::query()
-                ->with(['company:id,name,domain,status'])
+                ->with(['company:id,name,domain,status', 'membershipRequest:id,user_id,company_name'])
                 ->whereNotIn('role', ['admin', 'super_admin']);
 
             if ($status) {
@@ -1220,6 +1220,8 @@ class AdminController extends Controller
                         ->orWhereHas('company', function ($companyQuery) use ($search) {
                             $companyQuery->where('name', 'like', "%{$search}%")
                                 ->orWhere('domain', 'like', "%{$search}%");
+                        })->orWhereHas('membershipRequest', function ($requestQuery) use ($search) {
+                            $requestQuery->where('company_name', 'like', "%{$search}%");
                         });
                 });
             }
@@ -1311,7 +1313,7 @@ class AdminController extends Controller
     }
 
     /**
-     * Invite a customer user with temporary credentials.
+     * Invite a customer to a specifically authorized company.
      */
     public function inviteCustomerUser(Request $request): JsonResponse
     {
@@ -1324,106 +1326,61 @@ class AdminController extends Controller
                     'message' => 'Unauthorized',
                 ], 403);
             }
+            if (!$this->canApproveCustomers($actor)) {
+                return response()->json(['success' => false, 'message' => 'You do not have permission to manage customers'], 403);
+            }
 
             $validated = $request->validate([
                 'name' => ['required', 'string', 'max:255'],
                 'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-                'company_name' => ['nullable', 'string', 'max:255'],
+                'company_id' => ['nullable', 'integer', 'exists:companies,id', 'prohibits:new_company_name'],
+                'new_company_name' => ['nullable', 'string', 'max:255', 'prohibits:company_id'],
                 'role' => ['nullable', 'in:owner,buyer'],
                 'special_pricing_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
                 'assigned_shipping_amount' => ['nullable', 'numeric', 'min:0', 'max:999999.99'],
             ]);
 
-            $email = strtolower(trim((string) $validated['email']));
-            $domain = substr(strrchr($email, '@') ?: '', 1);
-            if ($domain === '') {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'A valid company email is required.',
-                ], 422);
-            }
-
-            $hasCompaniesTable = Schema::hasTable('companies');
-            $hasCompanyDomainColumn = $hasCompaniesTable && Schema::hasColumn('companies', 'domain');
-            $companyHasStatusColumn = $hasCompaniesTable && Schema::hasColumn('companies', 'status');
-            $hasUserCompanyId = Schema::hasColumn('users', 'company_id');
-
-            if ($hasUserCompanyId && (!$hasCompaniesTable || !$hasCompanyDomainColumn)) {
-                Log::error('Customer invite schema mismatch: users.company_id requires companies table/domain column');
-
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Customer company schema is incomplete. Please run the latest store migrations.',
-                ], 500);
-            }
-
-            $company = null;
-            if ($hasCompaniesTable && $hasCompanyDomainColumn) {
-                $company = Company::where('domain', $domain)->first();
-            }
-
-            if (!$company && $hasCompaniesTable && $hasCompanyDomainColumn) {
-                $companyName = trim((string) ($validated['company_name'] ?? ''));
-                if ($companyName === '') {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'Company name is required when inviting a user for a new company domain.',
-                    ], 422);
+            $activation = app(\App\Services\AccountActivationService::class);
+            $result = DB::transaction(function () use ($validated, $activation) {
+                if (!empty($validated['company_id'])) {
+                    $company = Company::whereKey($validated['company_id'])->lockForUpdate()->first();
+                } elseif (!empty(trim((string) ($validated['new_company_name'] ?? '')))) {
+                    $company = Company::create([
+                        'name' => trim($validated['new_company_name']),
+                        'domain' => null,
+                        'status' => 'pending',
+                    ]);
+                } else {
+                    return ['error' => 'Select or create a company for this invitation.'];
+                }
+                if (!$company || $company->status === 'inactive') {
+                    return ['error' => 'A suspended or unavailable company cannot accept invitations.'];
                 }
 
-                $companyData = [
-                    'name' => $companyName,
-                    'domain' => $domain,
-                ];
+                $customer = User::create([
+                    'name' => trim($validated['name']),
+                    'email' => strtolower(trim($validated['email'])),
+                    'password' => Hash::make(\Illuminate\Support\Str::random(64)),
+                    'email_verified_at' => null,
+                    'company_id' => $company->id,
+                    'role' => $validated['role'] ?? 'buyer',
+                    'status' => 'active',
+                    'special_pricing_percent' => round((float) ($validated['special_pricing_percent'] ?? 0), 2),
+                    'assigned_shipping_amount' => round((float) ($validated['assigned_shipping_amount'] ?? 0), 2),
+                ]);
 
-                if ($companyHasStatusColumn) {
-                    $companyData['status'] = 'approved';
-                }
-
-                $company = $this->createCompanyRecord($companyData);
-            } elseif ($company && $companyHasStatusColumn && $company->status !== 'approved') {
-                $company->status = 'approved';
-                $company->save();
+                return ['customer' => $customer, 'token' => $activation->issueToken($customer)];
+            });
+            if (isset($result['error'])) {
+                return response()->json(['success' => false, 'message' => $result['error']], 422);
             }
-
-            $plainPassword = \Illuminate\Support\Str::random(10) . '!A1';
-
-            $userData = [
-                'name' => trim((string) $validated['name']),
-                'email' => $email,
-                'password' => Hash::make($plainPassword),
-                'email_verified_at' => now(),
-            ];
-
-            if ($hasUserCompanyId && $company !== null) {
-                $userData['company_id'] = $company->id;
-            }
-            if (Schema::hasColumn('users', 'role')) {
-                $userData['role'] = $validated['role'] ?? 'buyer';
-            }
-            if (Schema::hasColumn('users', 'status')) {
-                $userData['status'] = 'active';
-            }
-            if (Schema::hasColumn('users', 'special_pricing_percent')) {
-                $userData['special_pricing_percent'] = round((float) ($validated['special_pricing_percent'] ?? 0), 2);
-            }
-            if (Schema::hasColumn('users', 'assigned_shipping_amount')) {
-                $userData['assigned_shipping_amount'] = round((float) ($validated['assigned_shipping_amount'] ?? 0), 2);
-            }
-            if (Schema::hasColumn('users', 'force_password_change')) {
-                $userData['force_password_change'] = true;
-            }
-            if (Schema::hasColumn('users', 'temp_password_expires_at')) {
-                $userData['temp_password_expires_at'] = now()->addHours(48);
-            }
-
-            $customer = User::create($userData);
+            $customer = $result['customer'];
 
             $mailSent = false;
             try {
-                $mailSent = app(AzureGraphMailService::class)->sendCustomerInviteEmail($customer->load('company'), $plainPassword);
+                $mailSent = $activation->send($customer, $result['token']);
             } catch (\Throwable $mailEx) {
-                Log::warning('Failed to send customer invite email to ' . $customer->email . ': ' . $mailEx->getMessage());
+                Log::warning('Failed to send customer activation email', ['user_id' => $customer->id]);
             }
 
             if (!$mailSent) {
@@ -1433,16 +1390,12 @@ class AdminController extends Controller
                 ]);
             }
 
-            $companyRelation = $companyHasStatusColumn
-                ? 'company:id,name,domain,status'
-                : 'company:id,name,domain';
-
             return response()->json([
                 'success' => true,
                 'message' => $mailSent
                     ? 'Customer user invited successfully'
                     : 'Customer user created, but the invitation email could not be sent. Check email settings.',
-                'data' => $customer->load($companyRelation),
+                'data' => $customer->load('company:id,name,domain,status'),
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             throw $e;
@@ -1471,75 +1424,48 @@ class AdminController extends Controller
             if ($currentUser->role !== 'super_admin' && $currentUser->role !== 'admin') {
                 return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
             }
+            if (!$this->canApproveCustomers($currentUser)) {
+                return response()->json(['success' => false, 'message' => 'You do not have permission to manage customers'], 403);
+            }
 
             $validated = $request->validate([
                 'user_id' => ['required', 'integer', 'exists:users,id'],
             ]);
 
-            $customer = User::whereIn('role', ['owner', 'buyer'])->findOrFail($validated['user_id']);
+            $activation = app(\App\Services\AccountActivationService::class);
+            $result = DB::transaction(function () use ($validated, $activation) {
+                $customer = User::whereIn('role', ['owner', 'buyer'])
+                    ->whereKey($validated['user_id'])->lockForUpdate()->first();
+                if (!$customer || $customer->email_verified_at || $customer->status === 'suspended') {
+                    return null;
+                }
 
-            // Generate a fresh temporary password
-            $newPassword = \Illuminate\Support\Str::random(10) . '!A1';
-
-            $resetData = [
-                'password' => Hash::make($newPassword),
-            ];
-
-            if (Schema::hasColumn('users', 'force_password_change')) {
-                $resetData['force_password_change'] = true;
+                return ['customer' => $customer, 'token' => $activation->issueToken($customer)];
+            });
+            if (!$result) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Only unverified, unsuspended customer accounts can receive an activation invitation.',
+                ], 422);
             }
-            if (Schema::hasColumn('users', 'temp_password_expires_at')) {
-                $resetData['temp_password_expires_at'] = now()->addHours(48);
-            }
-
-            $customer->update($resetData);
+            $customer = $result['customer'];
 
             $mailSent = false;
             try {
-                $mailSent = app(AzureGraphMailService::class)->sendCustomerInviteEmail($customer->load('company'), $newPassword);
+                $mailSent = $activation->send($customer, $result['token']);
             } catch (\Throwable $e) {
-                Log::warning('Failed to resend customer welcome email: ' . $e->getMessage());
+                Log::warning('Failed to resend customer activation email', ['user_id' => $customer->id]);
             }
 
             return response()->json([
                 'success' => true,
                 'message' => $mailSent
-                    ? 'Invitation resent successfully to ' . $customer->email . '. Expires in 48 hours.'
-                    : 'Invitation was reset, but the email could not be sent. Check email settings.',
+                    ? 'Activation invitation resent. It expires in 24 hours.'
+                    : 'The invitation was renewed, but the email could not be sent. Check email settings.',
             ]);
         } catch (\Exception $e) {
             Log::error('Failed to resend customer invite: ' . $e->getMessage());
             return response()->json(['success' => false, 'message' => 'Failed to resend invitation'], 500);
-        }
-    }
-
-    /**
-     * Create a company record while supporting legacy schemas where companies.id
-     * is not auto-increment and must be explicitly set.
-     */
-    private function createCompanyRecord(array $companyData): Company
-    {
-        try {
-            return Company::create($companyData);
-        } catch (\Illuminate\Database\QueryException $e) {
-            if (!str_contains((string) $e->getMessage(), "Field 'id' doesn't have a default value")) {
-                throw $e;
-            }
-
-            $nextId = DB::transaction(function () {
-                $maxId = (int) DB::table('companies')->lockForUpdate()->max('id');
-                return $maxId + 1;
-            });
-
-            $insertData = array_merge($companyData, [
-                'id' => $nextId,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-
-            DB::table('companies')->insert($insertData);
-
-            return Company::query()->findOrFail($nextId);
         }
     }
 
@@ -3037,6 +2963,22 @@ class AdminController extends Controller
     /**
      * Approve a customer company
      */
+    public function getCustomerCompanies(Request $request): JsonResponse
+    {
+        if (!$this->canApproveCustomers($request->user())) {
+            return response()->json(['success' => false, 'message' => 'You do not have permission to manage customers'], 403);
+        }
+
+        $validated = $request->validate(['search' => ['nullable', 'string', 'max:255']]);
+        $query = Company::query()->select(['id', 'name', 'domain', 'status'])
+            ->where('status', '!=', 'inactive');
+        if (!empty($validated['search'])) {
+            $query->where('name', 'like', '%'.$validated['search'].'%');
+        }
+
+        return response()->json(['success' => true, 'data' => $query->orderBy('name')->limit(30)->get()]);
+    }
+
     public function approveCustomer(Request $request, string $companyId): JsonResponse
     {
         try {
@@ -3049,38 +2991,24 @@ class AdminController extends Controller
                     'message' => 'Unauthorized',
                 ], 403);
             }
+            if (!$this->canApproveCustomers($user)) {
+                return response()->json(['success' => false, 'message' => 'You do not have permission to manage customers'], 403);
+            }
 
-            $company = Company::find($companyId);
-            
-            if (!$company) {
+            $updated = Company::whereKey($companyId)->where('status', '!=', 'inactive')->update(['status' => 'approved']);
+            if (!$updated && !Company::whereKey($companyId)->exists()) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Company not found',
                 ], 404);
             }
-
-            $company->status = 'approved';
-            $company->save();
-
-            // Activate all users in the company
-            User::where('company_id', $companyId)->update(['status' => 'active']);
-
-            // Send approval email to every user in the company
-            $mailer = app(AzureGraphMailService::class);
-            User::with('company')->where('company_id', $companyId)
-                ->whereNotIn('role', ['admin', 'super_admin'])
-                ->get()
-                ->each(function ($approvedUser) use ($mailer) {
-                    try {
-                        $mailer->sendAccountApprovedEmail($approvedUser);
-                    } catch (\Throwable $e) {
-                        Log::warning('Failed to send approval email to ' . $approvedUser->email . ': ' . $e->getMessage());
-                    }
-                });
+            if (!$updated && Company::whereKey($companyId)->where('status', 'inactive')->exists()) {
+                return response()->json(['success' => false, 'message' => 'Suspended companies must be reactivated separately.'], 422);
+            }
 
             return response()->json([
                 'success' => true,
-                'message' => 'Customer approved successfully',
+                'message' => 'Company approved. Customer accounts require individual approval.',
             ]);
         } catch (\Exception $e) {
             Log::error('Failed to approve customer: ' . $e->getMessage());
@@ -3103,7 +3031,7 @@ class AdminController extends Controller
                 return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
             }
 
-            if (!$this->hasPermission($actor, 'manage_customers')) {
+            if (!$this->canApproveCustomers($actor)) {
                 return response()->json(['success' => false, 'message' => 'You do not have permission to manage customers'], 403);
             }
 
@@ -3127,6 +3055,9 @@ class AdminController extends Controller
             if (!$targetUser) {
                 return response()->json(['success' => false, 'message' => 'Customer user not found'], 404);
             }
+            if (array_key_exists('status', $validated) && $validated['status'] !== $targetUser->status) {
+                return response()->json(['success' => false, 'message' => 'Use the approval or suspension actions to change account status.'], 422);
+            }
 
             // Check email uniqueness (allow keeping own email).
             if (
@@ -3136,55 +3067,68 @@ class AdminController extends Controller
                 return response()->json(['success' => false, 'message' => 'Email is already in use by another account'], 422);
             }
 
-            $targetUser->name  = $validated['name'];
-            $targetUser->email = $validated['email'];
-            if (array_key_exists('phone', $validated)) {
-                $targetUser->phone = $validated['phone'] ?? null;
+            $normalizedDomain = !empty($validated['company_domain'])
+                ? strtolower(trim((string) $validated['company_domain'])) : null;
+            if ($targetUser->company && $normalizedDomain
+                && Company::where('domain', $normalizedDomain)->where('id', '!=', $targetUser->company->id)->exists()) {
+                return response()->json(['success' => false, 'message' => 'Company domain is already in use by another company'], 422);
             }
-            if (array_key_exists('role', $validated)) {
-                $targetUser->role = $validated['role'];
-            }
-            if (array_key_exists('status', $validated)) {
-                $targetUser->status = $validated['status'];
-            }
-            if (array_key_exists('special_pricing_percent', $validated)) {
-                $targetUser->special_pricing_percent = round((float) ($validated['special_pricing_percent'] ?? 0), 2);
-            }
-            if (array_key_exists('assigned_shipping_amount', $validated)) {
-                $targetUser->assigned_shipping_amount = round((float) ($validated['assigned_shipping_amount'] ?? 0), 2);
-            }
-            $targetUser->save();
-
-            if ($targetUser->company) {
-                if (array_key_exists('company_name', $validated) && !empty($validated['company_name'])) {
-                    $targetUser->company->name = $validated['company_name'];
+            $emailChanged = $validated['email'] !== $targetUser->email;
+            $updated = DB::transaction(function () use ($targetUser, $validated, $emailChanged, $normalizedDomain) {
+                $currentUser = User::with('company')->whereKey($targetUser->id)->lockForUpdate()->first();
+                if (!$currentUser || $currentUser->email !== $targetUser->email || $currentUser->role !== $targetUser->role
+                    || $currentUser->status !== $targetUser->status || $currentUser->company_id !== $targetUser->company_id) {
+                    return false;
                 }
+                $targetUser = $currentUser;
+                $oldEmail = $targetUser->email;
+                $roleChanged = array_key_exists('role', $validated) && $validated['role'] !== $targetUser->role;
+                $targetUser->name = $validated['name'];
+                $targetUser->email = $validated['email'];
+                if (array_key_exists('phone', $validated)) {
+                    $targetUser->phone = $validated['phone'] ?? null;
+                }
+                if (array_key_exists('role', $validated)) {
+                    $targetUser->role = $validated['role'];
+                }
+                if (array_key_exists('special_pricing_percent', $validated)) {
+                    $targetUser->special_pricing_percent = round((float) ($validated['special_pricing_percent'] ?? 0), 2);
+                }
+                if (array_key_exists('assigned_shipping_amount', $validated)) {
+                    $targetUser->assigned_shipping_amount = round((float) ($validated['assigned_shipping_amount'] ?? 0), 2);
+                }
+                if ($emailChanged) {
+                    $targetUser->email_verified_at = null;
+                    DB::table('email_activation_tokens')->whereIn('email', [$oldEmail, $validated['email']])->delete();
+                    DB::table('password_reset_tokens')->whereIn('email', [$oldEmail, $validated['email']])->delete();
+                }
+                if ($emailChanged || $roleChanged) {
+                    $targetUser->tokens()->delete();
+                }
+                $targetUser->save();
 
-                if (array_key_exists('company_domain', $validated) && !empty($validated['company_domain'])) {
-                    $normalizedDomain = strtolower(trim((string) $validated['company_domain']));
-
-                    $domainTaken = Company::where('domain', $normalizedDomain)
-                        ->where('id', '!=', $targetUser->company->id)
-                        ->exists();
-
-                    if ($domainTaken) {
-                        return response()->json([
-                            'success' => false,
-                            'message' => 'Company domain is already in use by another company',
-                        ], 422);
+                if ($targetUser->company) {
+                    if (!empty($validated['company_name'])) {
+                        $targetUser->company->name = $validated['company_name'];
                     }
-
-                    $targetUser->company->domain = $normalizedDomain;
+                    if ($normalizedDomain) {
+                        $targetUser->company->domain = $normalizedDomain;
+                    }
+                    $targetUser->company->save();
                 }
-
-                $targetUser->company->save();
+                return true;
+            });
+            if (!$updated) {
+                return response()->json(['success' => false, 'message' => 'The customer changed. Refresh and try again.'], 409);
             }
 
             $targetUser->refresh()->load('company:id,name,domain,status');
 
             return response()->json([
                 'success' => true,
-                'message' => 'Customer details updated successfully',
+                'message' => $emailChanged
+                    ? 'Customer details updated. The new email must be verified before access is restored.'
+                    : 'Customer details updated successfully',
                 'data'    => $targetUser,
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
@@ -3271,26 +3215,60 @@ class AdminController extends Controller
                     'message' => 'Unauthorized',
                 ], 403);
             }
-
-            $targetUser = User::with('company')
-                ->where('id', $userId)
-                ->whereNotIn('role', ['admin', 'super_admin'])
-                ->first();
-
-            if (!$targetUser) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Customer user not found',
-                ], 404);
+            if (!$this->canApproveCustomers($actor)) {
+                return response()->json(['success' => false, 'message' => 'You do not have permission to manage customers'], 403);
             }
 
-            $targetUser->status = 'active';
-            $targetUser->save();
+            $validated = $request->validate([
+                'company_id' => ['nullable', 'integer', 'exists:companies,id', 'prohibits:new_company_name'],
+                'new_company_name' => ['nullable', 'string', 'max:255', 'prohibits:company_id'],
+            ]);
+            $result = DB::transaction(function () use ($userId, $validated, $actor) {
+                $targetUser = User::whereKey($userId)
+                    ->whereNotIn('role', ['admin', 'super_admin'])->lockForUpdate()->first();
+                if (!$targetUser) {
+                    return ['error' => 'Customer user not found', 'status' => 404];
+                }
+                if ($targetUser->status !== 'pending') {
+                    return ['error' => 'Only pending customer accounts can be approved.', 'status' => 422];
+                }
 
-            if ($targetUser->company && $targetUser->company->status !== 'approved') {
-                $targetUser->company->status = 'approved';
-                $targetUser->company->save();
+                $company = $targetUser->company_id
+                    ? Company::whereKey($targetUser->company_id)->lockForUpdate()->first()
+                    : null;
+                if ($company && (!empty($validated['company_id']) || !empty($validated['new_company_name']))) {
+                    return ['error' => 'This account already has a company.', 'status' => 422];
+                }
+                if (!$company && !empty($validated['company_id'])) {
+                    $company = Company::whereKey($validated['company_id'])->lockForUpdate()->first();
+                } elseif (!$company && !empty(trim((string) ($validated['new_company_name'] ?? '')))) {
+                    $company = Company::create([
+                        'name' => trim($validated['new_company_name']),
+                        'domain' => null,
+                        'status' => 'pending',
+                    ]);
+                }
+                if (!$company) {
+                    return ['error' => 'Select or create a company before approving this customer.', 'status' => 422];
+                }
+                if ($company->status === 'inactive') {
+                    return ['error' => 'A suspended company cannot accept members.', 'status' => 422];
+                }
+
+                $targetUser->company_id = $company->id;
+                $targetUser->status = 'active';
+                $targetUser->save();
+                $targetUser->membershipRequest()->whereNull('reviewed_at')->update([
+                    'reviewed_by' => $actor->id,
+                    'approved_company_id' => $company->id,
+                    'reviewed_at' => now(),
+                ]);
+                return ['user' => $targetUser->load('company')];
+            });
+            if (isset($result['error'])) {
+                return response()->json(['success' => false, 'message' => $result['error']], $result['status']);
             }
+            $targetUser = $result['user'];
 
             try {
                 app(AzureGraphMailService::class)->sendAccountApprovedEmail($targetUser->load('company'));
@@ -3300,13 +3278,18 @@ class AdminController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => 'Customer user approved successfully',
+                'message' => $targetUser->company->status === 'approved'
+                    ? 'Customer user approved successfully'
+                    : 'Customer user approved. Company approval is still required.',
                 'data' => [
                     'id' => $targetUser->id,
                     'status' => $targetUser->status,
                     'company_status' => $targetUser->company?->status,
+                    'company' => $targetUser->company,
                 ],
             ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Failed to approve customer user: ' . $e->getMessage());
 
@@ -3332,6 +3315,9 @@ class AdminController extends Controller
                     'message' => 'Unauthorized',
                 ], 403);
             }
+            if (!$this->canApproveCustomers($user)) {
+                return response()->json(['success' => false, 'message' => 'You do not have permission to manage customers'], 403);
+            }
 
             if ($request->has('user_ids')) {
                 $request->validate([
@@ -3339,31 +3325,36 @@ class AdminController extends Controller
                     'user_ids.*' => 'required|integer|exists:users,id',
                 ]);
 
-                $userIds = $request->user_ids;
+                $userIds = array_values(array_unique($request->user_ids));
+                $targetUsers = DB::transaction(function () use ($userIds) {
+                    $users = User::whereIn('id', $userIds)->orderBy('id')->lockForUpdate()->get();
+                    if ($users->count() !== count($userIds) || $users->contains(
+                        fn (User $target) => in_array($target->role, ['admin', 'super_admin'], true)
+                            || $target->status !== 'pending' || !$target->company_id
+                    )) {
+                        return null;
+                    }
+                    $companyIds = $users->pluck('company_id')->unique()->all();
+                    $companies = Company::whereIn('id', $companyIds)->orderBy('id')->lockForUpdate()->get();
+                    if ($companies->count() !== count($companyIds) || $companies->contains('status', 'inactive')) {
+                        return null;
+                    }
 
-                $targetUsers = User::with('company')
-                    ->whereIn('id', $userIds)
-                    ->whereNotIn('role', ['admin', 'super_admin'])
-                    ->get();
-
-                if ($targetUsers->isEmpty()) {
+                    User::whereIn('id', $userIds)->update(['status' => 'active']);
+                    return $users->load('company');
+                });
+                if ($targetUsers === null) {
                     return response()->json([
                         'success' => false,
-                        'message' => 'No eligible customer users were found to approve.',
-                    ], 400);
+                        'message' => 'Only pending customer accounts with a company can be approved.',
+                    ], 422);
                 }
 
-                $targetUserIds = $targetUsers->pluck('id')->all();
-                $companyIds = $targetUsers->pluck('company_id')->filter()->unique()->values()->all();
-
-                $updatedUsers = User::whereIn('id', $targetUserIds)->update(['status' => 'active']);
-
-                if (!empty($companyIds)) {
-                    Company::whereIn('id', $companyIds)->update(['status' => 'approved']);
-                }
+                $updatedUsers = $targetUsers->count();
 
                 $mailer = app(AzureGraphMailService::class);
-                foreach ($targetUsers->load('company') as $approvedUser) {
+                foreach ($targetUsers as $approvedUser) {
+                    $approvedUser->status = 'active';
                     try {
                         $mailer->sendAccountApprovedEmail($approvedUser);
                     } catch (\Throwable $mailEx) {
@@ -3402,31 +3393,18 @@ class AdminController extends Controller
                 ], 400);
             }
             
-            // Update company status
-            $updatedCount = Company::whereIn('id', $targetCompanyIds)->update(['status' => 'approved']);
-
-            // Activate all users in these companies and collect them for emails
-            $usersToNotify = User::with('company')
-                ->whereIn('company_id', $targetCompanyIds)
-                ->whereNotIn('role', ['admin', 'super_admin'])
-                ->get();
-
-            User::whereIn('company_id', $targetCompanyIds)
-                ->whereNotIn('role', ['admin', 'super_admin'])
-                ->update(['status' => 'active']);
-
-            $mailer = app(AzureGraphMailService::class);
-            foreach ($usersToNotify as $approvedUser) {
-                try {
-                    $mailer->sendAccountApprovedEmail($approvedUser);
-                } catch (\Throwable $mailEx) {
-                    Log::warning('Failed to send approval email to ' . $approvedUser->email . ': ' . $mailEx->getMessage());
-                }
+            if (Company::whereIn('id', $targetCompanyIds)->where('status', 'inactive')->exists()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Suspended companies must be reactivated separately.',
+                ], 422);
             }
+
+            $updatedCount = Company::whereIn('id', $targetCompanyIds)->where('status', '!=', 'inactive')->update(['status' => 'approved']);
 
             return response()->json([
                 'success' => true,
-                'message' => "$updatedCount compan" . ($updatedCount > 1 ? 'ies' : 'y') . " approved successfully",
+                'message' => "$updatedCount compan" . ($updatedCount > 1 ? 'ies' : 'y') . " approved. Customer accounts require individual approval.",
                 'updated_count' => $updatedCount,
             ]);
         } catch (\Exception $e) {
@@ -3544,6 +3522,9 @@ class AdminController extends Controller
                     'message' => 'Unauthorized',
                 ], 403);
             }
+            if (!$this->canApproveCustomers($user)) {
+                return response()->json(['success' => false, 'message' => 'You do not have permission to manage customers'], 403);
+            }
 
             $request->validate([
                 'action' => 'required|in:suspend,activate'
@@ -3571,54 +3552,23 @@ class AdminController extends Controller
 
                 $targetCompanyIds = array_values(array_diff($companyIds, $protectedCompanyIds));
 
-                // Update company status only for non-protected companies.
                 $companyStatus = $action === 'suspend' ? 'inactive' : 'approved';
-                $updatedCount = 0;
-                if (!empty($targetCompanyIds)) {
-                    $updatedCount = Company::whereIn('id', $targetCompanyIds)->update(['status' => $companyStatus]);
+                $expectedCompanyStatus = $action === 'suspend' ? 'approved' : 'inactive';
+                $eligibleCompanyIds = Company::whereIn('id', $targetCompanyIds)
+                    ->where('status', $expectedCompanyStatus)->pluck('id')->all();
+                if (count($eligibleCompanyIds) !== count($targetCompanyIds) || empty($eligibleCompanyIds)) {
+                    return response()->json(['success' => false, 'message' => 'Only approved companies can be suspended and only suspended companies can be reactivated.'], 422);
                 }
-
-                // Always update non-admin customer users for selected companies.
-                $usersToNotify = User::with('company')
-                    ->whereIn('company_id', $companyIds)
-                    ->whereNotIn('role', ['admin', 'super_admin'])
-                    ->get();
-
-                $customerUserIds = $usersToNotify->pluck('id')->all();
-
-                $updatedUsers = User::whereIn('id', $customerUserIds)
-                    ->update(['status' => $status]);
-
-                if ($action === 'suspend' && !empty($customerUserIds)) {
-                    User::whereIn('id', $customerUserIds)
-                        ->each(function ($targetUser) {
-                            $targetUser->tokens()->delete();
-                        });
-                }
-
-                if ($updatedUsers === 0 && $updatedCount === 0) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'No eligible customer accounts were found to update.',
-                    ], 400);
-                }
-
-                $mailer = app(AzureGraphMailService::class);
-                foreach ($usersToNotify as $notifyUser) {
-                    try {
-                        if ($action === 'suspend') {
-                            $mailer->sendAccountSuspendedEmail($notifyUser);
-                        } else {
-                            $mailer->sendAccountReactivatedEmail($notifyUser);
-                        }
-                    } catch (\Throwable $e) {
-                        Log::warning("Failed to send {$action} email to {$notifyUser->email}: " . $e->getMessage());
-                    }
+                $updatedCount = Company::whereIn('id', $eligibleCompanyIds)->where('status', $expectedCompanyStatus)
+                    ->update(['status' => $companyStatus]);
+                if ($action === 'suspend') {
+                    User::whereIn('company_id', $eligibleCompanyIds)->whereNotIn('role', ['admin', 'super_admin'])
+                        ->each(fn ($targetUser) => $targetUser->tokens()->delete());
                 }
 
                 $actionText = $action === 'suspend' ? 'suspended' : 'activated';
                 $protectedCount = count($protectedCompanyIds);
-                $message = "$updatedUsers customer user(s) $actionText successfully";
+                $message = "$updatedCount compan" . ($updatedCount === 1 ? 'y' : 'ies') . " $actionText successfully. Individual account statuses were not changed.";
                 if ($protectedCount > 0) {
                     $message .= ". $protectedCount compan" . ($protectedCount > 1 ? 'ies were' : 'y was') . ' kept active to protect admin access.';
                 }
@@ -3626,7 +3576,7 @@ class AdminController extends Controller
                 return response()->json([
                     'success' => true,
                     'message' => $message,
-                    'updated_count' => $updatedUsers,
+                    'updated_count' => $updatedCount,
                 ]);
             } else {
                 $request->validate([
@@ -3650,9 +3600,14 @@ class AdminController extends Controller
                     ->get();
 
                 $targetUserIds = $targetUsers->pluck('id')->all();
+                $expectedStatus = $action === 'suspend' ? 'active' : 'suspended';
+                if ($targetUsers->count() !== count(array_unique($userIds))
+                    || $targetUsers->contains(fn (User $target) => $target->status !== $expectedStatus)) {
+                    return response()->json(['success' => false, 'message' => 'Only active accounts can be suspended and only suspended accounts can be reactivated.'], 422);
+                }
 
                 // Update user status
-                $updatedCount = User::whereIn('id', $targetUserIds)
+                $updatedCount = User::whereIn('id', $targetUserIds)->where('status', $expectedStatus)
                     ->update(['status' => $status]);
 
                 if ($action === 'suspend' && !empty($targetUserIds)) {
@@ -5029,15 +4984,21 @@ class AdminController extends Controller
                     'message' => 'Unauthorized',
                 ], 403);
             }
+            if ($user->role !== 'super_admin'
+                && (!is_array($user->permissions) || !in_array('manage_admins', $user->permissions, true))) {
+                return response()->json(['success' => false, 'message' => 'You do not have permission to manage administrators'], 403);
+            }
 
-            $request->validate([
+            $validated = $request->validate([
                 'name' => 'required|string|max:255',
                 'email' => 'required|email|unique:users,email',
-                'password' => 'required|min:8',
                 'role' => 'required|in:admin,super_admin',
             ]);
+            if ($validated['role'] === 'super_admin' && $user->role !== 'super_admin') {
+                return response()->json(['success' => false, 'message' => 'Only a super administrator can create a super administrator'], 403);
+            }
 
-            $plainPassword = $request->password;
+            $plainPassword = \Illuminate\Support\Str::random(32) . '!A1';
 
             $newAdmin = User::create([
                 'name' => $request->name,
@@ -5072,6 +5033,8 @@ class AdminController extends Controller
                     : 'Admin user created, but the welcome email could not be sent. Check email settings.',
                 'data' => $newAdmin,
             ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Failed to create admin user: ' . $e->getMessage());
             return response()->json([
@@ -5093,16 +5056,25 @@ class AdminController extends Controller
                 return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
             }
 
-            $admin = User::whereIn('role', ['admin', 'super_admin'])->findOrFail($userId);
+            $admin = User::whereIn('role', ['admin', 'super_admin'])->find($userId);
+            if (!$admin) {
+                return response()->json(['success' => false, 'message' => 'Administrator not found'], 404);
+            }
+            if (!$this->canManageAdminTarget($currentUser, $admin)) {
+                return response()->json(['success' => false, 'message' => 'You do not have permission to manage this administrator'], 403);
+            }
 
             // Generate a fresh temporary password
             $newPassword = \Illuminate\Support\Str::random(10) . '!A1';
 
-            $admin->update([
-                'password' => Hash::make($newPassword),
-                'force_password_change' => true,
-                'temp_password_expires_at' => now()->addHours(48),
-            ]);
+            DB::transaction(function () use ($admin, $newPassword) {
+                $admin->update([
+                    'password' => Hash::make($newPassword),
+                    'force_password_change' => true,
+                    'temp_password_expires_at' => now()->addHours(48),
+                ]);
+                $admin->tokens()->delete();
+            });
 
             $mailSent = false;
             try {
@@ -5138,7 +5110,13 @@ class AdminController extends Controller
                 ], 403);
             }
 
-            $admin = User::findOrFail($userId);
+            $admin = User::whereIn('role', ['admin', 'super_admin'])->find($userId);
+            if (!$admin) {
+                return response()->json(['success' => false, 'message' => 'Administrator not found'], 404);
+            }
+            if (!$this->canManageAdminTarget($currentUser, $admin)) {
+                return response()->json(['success' => false, 'message' => 'You do not have permission to manage this administrator'], 403);
+            }
 
             if ($admin->id === $currentUser->id) {
                 return response()->json([
@@ -5185,7 +5163,13 @@ class AdminController extends Controller
                 ], 403);
             }
 
-            $admin = User::findOrFail($userId);
+            $admin = User::whereIn('role', ['admin', 'super_admin'])->find($userId);
+            if (!$admin) {
+                return response()->json(['success' => false, 'message' => 'Administrator not found'], 404);
+            }
+            if (!$this->canManageAdminTarget($currentUser, $admin)) {
+                return response()->json(['success' => false, 'message' => 'You do not have permission to manage this administrator'], 403);
+            }
             $admin->status = 'active';
             $admin->save();
 
@@ -5231,7 +5215,13 @@ class AdminController extends Controller
                 ], 400);
             }
 
-            $admin = User::findOrFail($userId);
+            $admin = User::whereIn('role', ['admin', 'super_admin'])->find($userId);
+            if (!$admin) {
+                return response()->json(['success' => false, 'message' => 'Administrator not found'], 404);
+            }
+            if (!$this->canManageAdminTarget($currentUser, $admin)) {
+                return response()->json(['success' => false, 'message' => 'You do not have permission to manage this administrator'], 403);
+            }
             $admin->delete();
 
             return response()->json([
@@ -5257,6 +5247,20 @@ class AdminController extends Controller
         $perms = $user->permissions;
         if (empty($perms)) return true;
         return in_array($permission, $perms);
+    }
+
+    private function canApproveCustomers(?User $user): bool
+    {
+        return $user && ($user->role === 'super_admin'
+            || ($user->role === 'admin' && is_array($user->permissions)
+                && in_array('manage_customers', $user->permissions, true)));
+    }
+
+    private function canManageAdminTarget(User $actor, User $target): bool
+    {
+        return $actor->role === 'super_admin'
+            || ($actor->role === 'admin' && $target->role === 'admin' && $actor->id !== $target->id
+                && is_array($actor->permissions) && in_array('manage_admins', $actor->permissions, true));
     }
 
     /**

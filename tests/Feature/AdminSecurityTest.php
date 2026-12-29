@@ -4,11 +4,12 @@ namespace Tests\Feature;
 
 use App\Http\Middleware\LogActivity;
 use App\Http\Middleware\VerifyAdminRecaptcha;
-use App\Models\Admin;
+use App\Models\JobApplication;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class AdminSecurityTest extends TestCase
@@ -18,7 +19,7 @@ class AdminSecurityTest extends TestCase
     public function test_only_super_admins_can_access_administrator_management(): void
     {
         $this->withoutMiddleware(LogActivity::class);
-        $admin = Admin::firstOrFail();
+        $admin = $this->createTestAdmin();
         $admin->update(['status' => 'active', 'role' => 'Admin']);
         $this->actingAs($admin, 'admin');
 
@@ -35,7 +36,7 @@ class AdminSecurityTest extends TestCase
     {
         $this->withoutMiddleware(LogActivity::class);
         $this->freezeTime();
-        $admin = Admin::firstOrFail();
+        $admin = $this->createTestAdmin();
         $admin->remember_token = 'old-remember-token';
         $admin->save();
         $token = 'synthetic-reset-token';
@@ -87,7 +88,7 @@ class AdminSecurityTest extends TestCase
     {
         $this->withoutMiddleware(LogActivity::class);
         $this->withoutMiddleware(VerifyAdminRecaptcha::class);
-        $admin = Admin::firstOrFail();
+        $admin = $this->createTestAdmin();
         $admin->update(['status' => 'active', 'password' => Hash::make('test-password')]);
         $credentials = ['email' => $admin->email, 'password' => 'wrong'];
         $this->post(route('admin.login.post'), $credentials)->assertSessionHasErrors('email');
@@ -105,7 +106,7 @@ class AdminSecurityTest extends TestCase
     {
         $this->withoutMiddleware(LogActivity::class);
         $this->withoutMiddleware(VerifyAdminRecaptcha::class);
-        $admin = Admin::firstOrFail();
+        $admin = $this->createTestAdmin();
         $admin->update(['status' => 'inactive', 'password' => Hash::make('test-password')]);
 
         $this->post(route('admin.login.post'), ['email' => $admin->email, 'password' => 'test-password'])
@@ -141,5 +142,30 @@ class AdminSecurityTest extends TestCase
         $this->post(route('admin.login.post'), ['email' => 'third@example.test', 'password' => 'wrong'])
             ->assertStatus(429)
             ->assertHeader('Retry-After');
+    }
+
+    public function test_private_cvs_require_an_administrator_and_reject_traversal(): void
+    {
+        $this->withoutMiddleware(LogActivity::class);
+        Storage::fake('local');
+        Storage::fake('public');
+        Storage::disk('local')->put('cv_uploads/test-cv.pdf', 'test document');
+        $application = JobApplication::create([
+            'name' => 'Applicant',
+            'email' => 'applicant@example.test',
+            'position' => 'Test role',
+            'cv' => 'test-cv.pdf',
+        ]);
+        $url = route('admin.career.cv', $application->id);
+
+        $this->get($url)->assertRedirect(route('admin.login'));
+        Storage::disk('public')->assertMissing('cv_uploads/test-cv.pdf');
+
+        $this->actingAs($this->createTestAdmin(), 'admin')
+            ->get($url)->assertOk()->assertDownload('test-cv.pdf')
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+        $application->update(['cv' => '../test-cv.pdf']);
+        $this->get($url)->assertNotFound();
     }
 }

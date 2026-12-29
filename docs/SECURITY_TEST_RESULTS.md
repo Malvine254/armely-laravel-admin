@@ -1,5 +1,9 @@
 # Security test results
 
+> Historical results from an earlier configuration. The current MySQL-only
+> test setup and its outstanding verification are documented in
+> [security/SECURITY_TEST_RESULTS.md](security/SECURITY_TEST_RESULTS.md).
+
 The targeted tests use SQLite and an in-memory cache, not production services.
 They exercise the admin-management authorization boundary, reset-token expiry
 and sequential reuse, remember-token rotation, login limits and their expiry,

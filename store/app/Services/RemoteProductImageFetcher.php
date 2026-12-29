@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\BoundedResponseStream;
 use App\Support\PublicImageHostResolver;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -80,7 +81,9 @@ class RemoteProductImageFetcher
                     'User-Agent' => 'Mozilla/5.0 (compatible; ArmelyStore/1.0)',
                 ])->withOptions([
                     'allow_redirects' => false,
+                    'proxy' => '',
                     'curl' => [CURLOPT_RESOLVE => ["{$host}:{$port}:{$publicAddress}"]],
+                    'sink' => new BoundedResponseStream(self::MAX_BYTES),
                 ])->connectTimeout(5)->timeout(10)->get($currentUrl);
 
                 $location = trim((string) $response->header('Location'));
@@ -119,7 +122,10 @@ class RemoteProductImageFetcher
             return ['body' => $response->body(), 'content_type' => $contentType];
         } catch (\Throwable $error) {
             // Network hiccups are remembered briefly; a later check retries.
-            Log::debug('Remote product image fetch failed', ['url' => $url, 'error' => $error->getMessage()]);
+            Log::debug('Remote product image fetch failed', [
+                'host' => parse_url($url, PHP_URL_HOST),
+                'error_type' => $error::class,
+            ]);
             $this->markBroken($url, now()->addHours(6));
             return null;
         }

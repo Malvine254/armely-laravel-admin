@@ -71,6 +71,12 @@ class Invoice extends Model
         return max(0, floatval($this->total_amount - $this->paid_amount));
     }
 
+    public function isPayable(): bool
+    {
+        return in_array($this->status, ['pending', 'issued', 'overdue'], true)
+            && $this->getRemainingAmount() > 0;
+    }
+
     public function getShippingAmountAttribute(): float
     {
         $rawData = is_array($this->raw_data) ? $this->raw_data : [];

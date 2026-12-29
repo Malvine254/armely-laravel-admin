@@ -4,10 +4,21 @@ namespace Tests\Feature;
 
 use App\Support\PublicImageHostResolver;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Tests\TestCase;
 
 class ImageProxyTest extends TestCase
 {
+    public function test_supplier_debug_endpoint_is_not_publicly_available(): void
+    {
+        Http::fake();
+
+        $this->get('/api/debug/test-service')->assertNotFound();
+
+        Http::assertNothingSent();
+    }
+
     private function resolveEveryHostTo(?string $address): void
     {
         $this->app->instance(PublicImageHostResolver::class, new class($address) extends PublicImageHostResolver {
@@ -63,5 +74,46 @@ class ImageProxyTest extends TestCase
 
         $this->get('/api/v1/img-proxy?url=' . urlencode(base64_encode('https://cdn.example/p.png')))->assertNotFound();
         Http::assertSentCount(1);
+    }
+
+    public function test_response_sink_rejects_more_than_ten_megabytes(): void
+    {
+        $this->resolveEveryHostTo('93.184.216.34');
+        Log::spy();
+        $bytesAccepted = 0;
+        Http::fake(function ($request, array $options) use (&$bytesAccepted) {
+            $chunk = str_repeat('a', 65536);
+            for ($i = 0; $i < 160; $i++) {
+                $bytesAccepted += $options['sink']->write($chunk);
+            }
+            $options['sink']->write('x');
+
+            return Http::response('', 200, ['Content-Type' => 'image/png']);
+        });
+
+        $this->get('/api/v1/img-proxy?url=' . urlencode(base64_encode('https://cdn.example/large.png?token=synthetic-secret')))
+            ->assertNotFound();
+        $this->assertSame(10 * 1024 * 1024, $bytesAccepted);
+        Log::shouldHaveReceived('debug')->with('Remote product image fetch failed', [
+            'host' => 'cdn.example',
+            'error_type' => RuntimeException::class,
+        ])->once();
+    }
+
+    public function test_response_sink_accepts_an_image_under_the_limit(): void
+    {
+        $this->resolveEveryHostTo('93.184.216.34');
+        $body = str_repeat('a', 500);
+        Http::fake(function ($request, array $options) use ($body) {
+            $this->assertSame('', $options['proxy']);
+            $options['sink']->write($body);
+
+            return Http::response($body, 200, ['Content-Type' => 'image/png']);
+        });
+
+        $this->get('/api/v1/img-proxy?url=' . urlencode(base64_encode('https://cdn.example/image.png')))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'image/png')
+            ->assertContent($body);
     }
 }

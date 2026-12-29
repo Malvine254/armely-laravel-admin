@@ -24,11 +24,6 @@ class AssistantChatHardeningTest extends TestCase
     {
         parent::setUp();
 
-        config()->set('database.default', 'sqlite');
-        config()->set('database.connections.sqlite.database', ':memory:');
-        DB::purge();
-        DB::reconnect();
-
         config()->set('services.azure_openai.endpoint', '');
         config()->set('services.azure_openai.api_key', '');
         config()->set('services.azure_openai.deployment', '');
@@ -38,6 +33,7 @@ class AssistantChatHardeningTest extends TestCase
             $table->string('name');
             $table->string('email')->unique();
             $table->string('password');
+            $table->string('profile_picture')->nullable();
             $table->string('status')->default('active');
             $table->string('role')->default('customer');
             $table->timestamp('email_verified_at')->nullable();

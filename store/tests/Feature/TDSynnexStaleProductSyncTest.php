@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Models\Product;
 use App\Services\TDSynnexService;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
@@ -16,11 +15,10 @@ class TDSynnexStaleProductSyncTest extends TestCase
     {
         parent::setUp();
 
-        config()->set('database.default', 'sqlite');
-        config()->set('database.connections.sqlite.database', ':memory:');
-        DB::purge();
-        DB::reconnect();
         config()->set('tdsynnex.price_availability.final_retry_delay_ms', 0);
+        config()->set('tdsynnex.price_availability.customer_no', 'test-customer');
+        config()->set('tdsynnex.price_availability.username', 'test-user');
+        config()->set('tdsynnex.price_availability.password', 'test-password');
 
         Schema::create('products', function (Blueprint $table) {
             $table->id();

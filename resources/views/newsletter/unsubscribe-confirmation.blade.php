@@ -189,7 +189,7 @@
 
                         <div class="unsubscribe-panel">
                             <h4>Changed your mind?</h4>
-                            <p>Subscribe back below and we will start sending Armely blogs, events, and Microsoft platform updates again.</p>
+                            <p>Subscribe back below and confirm the email we send you to receive updates again.</p>
 
                             <form class="unsubscribe-form" action="{{ route('newsletter.subscribe') }}" method="post">
                                 @csrf

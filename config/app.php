@@ -39,7 +39,10 @@ return [
     |
     */
 
-    'debug' => (bool) env('APP_DEBUG', false),
+    'debug' => trim((string) env('APP_ENV', 'production')) !== ''
+        && strtolower(trim((string) env('APP_ENV', 'production'))) !== 'production'
+        && (bool) env('APP_DEBUG', false),
+    'debug_requested' => (bool) env('APP_DEBUG', false),
 
     /*
     |--------------------------------------------------------------------------

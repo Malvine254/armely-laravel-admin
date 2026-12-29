@@ -33,6 +33,9 @@ class QuickBooksPaymentService
 
     public function createInvoiceCheckout(Invoice $invoice, User $user, array $options = []): array
     {
+        if ((int) $invoice->user_id !== (int) $user->id || !$invoice->isPayable()) {
+            throw new RuntimeException('This invoice is not payable.');
+        }
         $remaining = max(0, (float) $invoice->total_amount - (float) $invoice->paid_amount);
         if ($remaining <= 0) {
             throw new RuntimeException('No remaining balance on this invoice.');
@@ -88,6 +91,9 @@ class QuickBooksPaymentService
         $invoiceCollection = collect($invoices)->values();
         if ($invoiceCollection->isEmpty()) {
             throw new RuntimeException('No invoices were provided for QuickBooks checkout.');
+        }
+        if ($invoiceCollection->contains(fn (Invoice $invoice) => (int) $invoice->user_id !== (int) $user->id || !$invoice->isPayable())) {
+            throw new RuntimeException('Some selected invoices are not payable.');
         }
 
         if ($invoiceCollection->count() === 1) {

@@ -155,8 +155,8 @@
                 <div class="text-xs text-gray-500">{{ user.email }}</div>
               </td>
               <td class="px-6 py-4">
-                <div class="font-medium text-gray-900">{{ user.company?.name || 'No company' }}</div>
-                <div class="text-xs text-gray-500">{{ user.company?.domain || 'No domain' }}</div>
+                <div class="font-medium text-gray-900">{{ user.company?.name || user.membership_request?.company_name || 'No company' }}</div>
+                <div class="text-xs text-gray-500">{{ user.company ? (user.company.domain || 'No domain') : 'Membership request' }}</div>
               </td>
               <td class="px-6 py-4">
                 <span :class="['px-3 py-1 rounded-full text-xs font-semibold', statusBadgeClass(user.status)]">
@@ -185,6 +185,14 @@
                     class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#2F5597] hover:bg-[#1e3a6b] text-white transition disabled:opacity-50"
                   >
                     Approve
+                  </button>
+                  <button
+                    v-if="user.company?.status === 'pending'"
+                    @click="approveCompany(user)"
+                    :disabled="isSubmitting"
+                    class="px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#2F5597]/50 text-[#2F5597] hover:bg-[#2F5597]/10 transition disabled:opacity-50"
+                  >
+                    Approve company
                   </button>
                   <button
                     v-if="canSuspendUser(user)"
@@ -365,13 +373,24 @@
               />
             </label>
             <label v-if="activeTab === 'customers'" class="text-sm font-medium text-gray-700 sm:col-span-2">
-              Company name
-              <input
-                v-model.trim="inviteForm.company_name"
-                type="text"
-                placeholder="Required for a new company domain"
-                class="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#2F5597]"
-              />
+              Search for an existing company
+              <span class="flex gap-2 mt-1">
+                <input v-model.trim="inviteCompanySearch" maxlength="255" class="w-full px-3 py-2.5 border border-gray-200 rounded-lg text-sm" @keydown.enter.prevent="searchInviteCompanies" />
+                <button type="button" class="px-3 py-2 border rounded-lg" @click="searchInviteCompanies">Search</button>
+              </span>
+            </label>
+            <label v-if="activeTab === 'customers'" class="text-sm font-medium text-gray-700 sm:col-span-2">
+              Company
+              <select v-model="inviteForm.company_id" class="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-lg text-sm">
+                <option value="">Create a new company</option>
+                <option v-for="company in inviteCompanyOptions" :key="company.id" :value="company.id">
+                  {{ company.name }} ({{ company.domain || 'no domain' }}, {{ company.status }})
+                </option>
+              </select>
+            </label>
+            <label v-if="activeTab === 'customers' && !inviteForm.company_id" class="text-sm font-medium text-gray-700 sm:col-span-2">
+              New company name
+              <input v-model.trim="inviteForm.new_company_name" type="text" required maxlength="255" class="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-lg text-sm" />
             </label>
             <label class="text-sm font-medium text-gray-700">
               Role
@@ -413,7 +432,8 @@
           </div>
 
           <div class="rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-            The {{ activeTab === 'admins' ? 'admin' : 'user' }} will be active immediately and will receive a temporary password that expires in 48 hours.
+            <template v-if="activeTab === 'admins'">The administrator will receive a temporary password that expires in 48 hours.</template>
+            <template v-else>The customer must verify their email and choose a password. New companies require separate approval.</template>
           </div>
 
           <div class="flex justify-end gap-3 border-t border-gray-200 pt-4">
@@ -465,7 +485,7 @@
               </div>
               <div>
                 <p class="text-sm text-gray-500">Company</p>
-                <p class="font-semibold text-gray-900">{{ selectedUser.company?.name || 'No company' }}</p>
+                <p class="font-semibold text-gray-900">{{ selectedUser.company?.name || selectedUser.membership_request?.company_name || 'No company' }}</p>
               </div>
               <div>
                 <p class="text-sm text-gray-500">Domain</p>
@@ -634,17 +654,6 @@
               </select>
             </label>
             <label class="text-sm font-medium text-gray-700">
-              Status
-              <select
-                v-model="editForm.status"
-                class="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#2F5597]"
-              >
-                <option value="pending">Pending</option>
-                <option value="active">Active</option>
-                <option value="suspended">Suspended</option>
-              </select>
-            </label>
-            <label class="text-sm font-medium text-gray-700">
               Discount %
               <input
                 v-model.number="editForm.special_pricing_percent"
@@ -688,6 +697,40 @@
       </div>
     </div>
 
+    <div v-if="reviewUser" class="fixed inset-0 bg-black/50 flex items-center justify-center z-[110] p-4">
+      <form class="rounded-2xl bg-white shadow-2xl max-w-lg w-full p-6 space-y-4" @submit.prevent="submitMembershipReview">
+        <h3 class="text-lg font-bold text-gray-900">Review company membership</h3>
+        <p class="text-sm text-gray-600">
+          {{ reviewUser.name }} requested {{ reviewUser.membership_request?.company_name || 'a company' }}.
+          Verify their authority independently before assigning a company.
+        </p>
+        <label class="block text-sm font-medium text-gray-700">
+          Company search
+          <div class="flex gap-2 mt-1">
+            <input v-model="companySearch" class="w-full px-3 py-2 border border-gray-200 rounded-lg" maxlength="255" @keydown.enter.prevent="searchCompanies" />
+            <button type="button" class="px-3 py-2 border rounded-lg" @click="searchCompanies">Search</button>
+          </div>
+        </label>
+        <label class="block text-sm font-medium text-gray-700">
+          Assign an existing company
+          <select v-model="reviewCompanyId" class="w-full mt-1 px-3 py-2 border border-gray-200 rounded-lg">
+            <option value="">Create a new company instead</option>
+            <option v-for="company in companyOptions" :key="company.id" :value="company.id">
+              {{ company.name }} ({{ company.domain || 'no domain' }}, {{ company.status }})
+            </option>
+          </select>
+        </label>
+        <label v-if="!reviewCompanyId" class="block text-sm font-medium text-gray-700">
+          New company name
+          <input v-model="newCompanyName" required maxlength="255" class="w-full mt-1 px-3 py-2 border border-gray-200 rounded-lg" />
+        </label>
+        <p class="text-sm text-gray-600">New companies require separate approval before their members can access the store.</p>
+        <div class="flex justify-end gap-3">
+          <button type="button" class="px-4 py-2 border rounded-lg" @click="reviewUser = null">Cancel</button>
+          <button type="submit" :disabled="isSubmitting" class="px-4 py-2 rounded-lg bg-[#2F5597] text-white disabled:opacity-50">Approve account</button>
+        </div>
+      </form>
+    </div>
     <div v-if="showConfirmModal" class="fixed inset-0 bg-black/50 flex items-center justify-center z-[110] p-4" @click="showConfirmModal = false">
       <div class="rounded-2xl bg-white shadow-2xl max-w-md w-full border-0" @click.stop>
         <div class="p-6">
@@ -767,6 +810,13 @@ const specialPricingDrafts = ref({})
 const shippingAmountDrafts = ref({})
 const isLoading = ref(false)
 const showEditModal = ref(false)
+const reviewUser = ref(null)
+const reviewCompanyId = ref('')
+const newCompanyName = ref('')
+const companySearch = ref('')
+const companyOptions = ref([])
+const inviteCompanySearch = ref('')
+const inviteCompanyOptions = ref([])
 const editingUser = ref(null)
 const editForm = ref({
   name: '',
@@ -782,7 +832,8 @@ const editForm = ref({
 const inviteForm = ref({
   name: '',
   email: '',
-  company_name: '',
+  company_id: '',
+  new_company_name: '',
   role: 'buyer',
   special_pricing_percent: 0,
   assigned_shipping_amount: 0
@@ -910,7 +961,8 @@ const resetInviteForm = () => {
   inviteForm.value = {
     name: '',
     email: '',
-    company_name: '',
+    company_id: '',
+    new_company_name: '',
     role: activeTab.value === 'admins' ? 'admin' : 'buyer',
     special_pricing_percent: 0,
     assigned_shipping_amount: 0
@@ -919,12 +971,19 @@ const resetInviteForm = () => {
 
 const openInviteModal = () => {
   resetInviteForm()
+  inviteCompanySearch.value = ''
+  inviteCompanyOptions.value = []
   showInviteModal.value = true
+  if (activeTab.value === 'customers') searchInviteCompanies()
 }
 
-const makeTemporaryPassword = () => {
-  const random = Math.random().toString(36).slice(2, 10)
-  return `${random}!A1x`
+const searchInviteCompanies = async () => {
+  try {
+    const response = await api.get('/admin/customer-companies', { params: { search: inviteCompanySearch.value } })
+    inviteCompanyOptions.value = response.data.data
+  } catch (error) {
+    alert(error.response?.data?.message || 'Failed to search companies')
+  }
 }
 
 const submitInvite = async () => {
@@ -935,11 +994,15 @@ const submitInvite = async () => {
       ? {
           name: inviteForm.value.name,
           email: inviteForm.value.email,
-          role: inviteForm.value.role,
-          password: makeTemporaryPassword()
+          role: inviteForm.value.role
         }
       : {
-          ...inviteForm.value,
+          name: inviteForm.value.name,
+          email: inviteForm.value.email,
+          role: inviteForm.value.role,
+          ...(inviteForm.value.company_id
+            ? { company_id: inviteForm.value.company_id }
+            : { new_company_name: inviteForm.value.new_company_name }),
           special_pricing_percent: clampSpecialPricingPercent(inviteForm.value.special_pricing_percent),
           assigned_shipping_amount: clampMoneyAmount(inviteForm.value.assigned_shipping_amount)
         }
@@ -1064,7 +1127,7 @@ const saveEditUser = async () => {
       syncUserRecord(editingUser.value.id, response.data.data)
       showEditModal.value = false
       editingUser.value = null
-      alert('Customer details updated successfully')
+      alert(response.data.message || 'Customer details updated successfully')
     }
   } catch (error) {
     const errors = error.response?.data?.errors
@@ -1105,22 +1168,60 @@ const saveUserSpecialPricing = async (user) => {
   }
 }
 
-const approveUser = async (user) => {
+const searchCompanies = async () => {
+  try {
+    const response = await api.get('/admin/customer-companies', { params: { search: companySearch.value } })
+    companyOptions.value = response.data.data
+  } catch (error) {
+    alert(error.response?.data?.message || 'Failed to search companies')
+  }
+}
+
+const approveUser = async (user, payload = {}) => {
+  if (!user.company && !Object.keys(payload).length) {
+    reviewUser.value = user
+    reviewCompanyId.value = ''
+    newCompanyName.value = user.membership_request?.company_name || ''
+    companySearch.value = newCompanyName.value
+    companyOptions.value = []
+    await searchCompanies()
+    return
+  }
   isSubmitting.value = true
 
   try {
-    const response = await api.post(`/admin/customers/users/${user.id}/approve`)
+    const response = await api.post(`/admin/customers/users/${user.id}/approve`, payload)
 
     if (response?.data?.success) {
       syncUserRecord(user.id, {
         status: 'active',
-        company: user.company ? { ...user.company, status: response.data?.data?.company_status || 'approved' } : user.company
+        company: response.data.data.company,
+        membership_request: null
       })
+      reviewUser.value = null
       alert(response.data.message || 'Customer user approved successfully')
     }
   } catch (error) {
     console.error('Failed to approve customer user:', error)
     alert(error.response?.data?.message || 'Failed to approve customer user')
+  } finally {
+    isSubmitting.value = false
+  }
+}
+
+const submitMembershipReview = () => approveUser(reviewUser.value, reviewCompanyId.value
+  ? { company_id: reviewCompanyId.value }
+  : { new_company_name: newCompanyName.value })
+
+const approveCompany = async (user) => {
+  if (!confirm(`Approve ${user.company.name}? This does not approve other customer accounts.`)) return
+  isSubmitting.value = true
+  try {
+    const response = await api.post(`/admin/customers/${user.company.id}/approve`)
+    alert(response.data.message)
+    await fetchCustomers()
+  } catch (error) {
+    alert(error.response?.data?.message || 'Failed to approve company')
   } finally {
     isSubmitting.value = false
   }

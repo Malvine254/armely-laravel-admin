@@ -16,6 +16,7 @@ class AdminProfilePhotoTest extends TestCase
     {
         parent::setUp();
 
+        $this->prepareSecurityEventSchema();
         $this->withoutMiddleware(LogActivity::class);
         Storage::fake('local');
 

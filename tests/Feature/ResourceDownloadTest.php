@@ -23,12 +23,12 @@ class ResourceDownloadTest extends TestCase
     {
         parent::setUp();
 
+        $this->prepareSecurityEventSchema();
         $this->freezeTime();
         $this->withoutMiddleware(LogActivity::class);
         Http::preventStrayRequests();
-        $this->pdfPath = tempnam(sys_get_temp_dir(), 'armely-download-');
+        $this->pdfPath = tempnam(public_path(), 'armely-download-');
         file_put_contents($this->pdfPath, "%PDF-1.4\nTest resource\n%%EOF");
-        $this->app->usePublicPath(dirname($this->pdfPath));
 
         Schema::create('white_paper', function (Blueprint $table) {
             $table->id();
@@ -40,6 +40,8 @@ class ResourceDownloadTest extends TestCase
             $table->id();
             $table->string('category');
             $table->string('title');
+            $table->text('body')->nullable();
+            $table->string('listing_image')->nullable();
             $table->string('pdf_url')->nullable();
             $table->string('pdf')->nullable();
         });
@@ -101,7 +103,9 @@ class ResourceDownloadTest extends TestCase
     {
         $url = $this->whitePaperUrl();
         foreach (['&amp;', '&amp;amp;'] as $separator) {
-            $response = $this->get(str_replace('&', $separator, $url));
+            // Symfony's test request factory decodes HTML entities once.
+            $encodedUrl = str_replace('&', $separator, $url);
+            $response = $this->get(htmlspecialchars($encodedUrl, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
             $response->assertRedirect($url);
             $this->get($response->headers->get('Location'))
                 ->assertOk()->assertDownload(basename($this->pdfPath));
@@ -109,7 +113,8 @@ class ResourceDownloadTest extends TestCase
 
         $tampered = str_replace('em='.sha1('visitor@example.com'), 'em=tampered', $url);
         $this->get($tampered)->assertRedirect(route('case-studies.index'))->assertSessionHasErrors('access');
-        $response = $this->get(str_replace('&', '&amp;', $tampered))->assertRedirect($tampered);
+        $encodedUrl = str_replace('&', '&amp;', $tampered);
+        $response = $this->get(htmlspecialchars($encodedUrl, ENT_QUOTES | ENT_HTML5, 'UTF-8'))->assertRedirect($tampered);
         $this->get($response->headers->get('Location'))
             ->assertRedirect(route('case-studies.index'))->assertSessionHasErrors('access');
     }
@@ -120,7 +125,8 @@ class ResourceDownloadTest extends TestCase
         foreach ([$expired, route('white-papers.access', ['paper' => 5])] as $url) {
             $this->get($url)->assertRedirect(route('case-studies.index'))->assertSessionHasErrors('access');
         }
-        $response = $this->get(str_replace('&', '&amp;amp;', $expired))->assertRedirect(url($expired));
+        $encodedUrl = str_replace('&', '&amp;amp;', $expired);
+        $response = $this->get(htmlspecialchars($encodedUrl, ENT_QUOTES | ENT_HTML5, 'UTF-8'))->assertRedirect(url($expired));
         $this->get($response->headers->get('Location'))
             ->assertRedirect(route('case-studies.index'))->assertSessionHasErrors('access');
     }

@@ -357,7 +357,9 @@ class BlogController extends Controller
 
             $sent = $mailer->sendEmail($fromEmail, $data['email'], $subject, $htmlBody);
             if (!$sent) {
-                Log::error('Blog download email not sent (sendEmail returned false)', ['to' => $data['email']]);
+                Log::error('Blog download email not sent (sendEmail returned false)', [
+                    'recipient_hash' => hash_hmac('sha256', strtolower(trim($data['email'])), (string) config('app.key')),
+                ]);
                 return response()->json([
                     'success' => false,
                     'message' => 'We could not send the email. Please try again.',

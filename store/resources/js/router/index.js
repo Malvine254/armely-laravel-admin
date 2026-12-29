@@ -17,6 +17,7 @@ import AdminCustomersPage from '../pages/AdminCustomersPage.vue';
 import AdminUsersPage from '../pages/AdminUsersPage.vue';
 import AdminReportsPage from '../pages/AdminReportsPage.vue';
 import AdminSettingsPage from '../pages/AdminSettingsPage.vue';
+import AdminSecurityEventsPage from '../pages/AdminSecurityEventsPage.vue';
 import AdminInvoicesPage from '../pages/AdminInvoicesPage.vue';
 import AdminChatPage from '../pages/AdminChatPage.vue';
 import AdminOrderTrackingPage from '../pages/AdminOrderTrackingPage.vue';
@@ -151,6 +152,12 @@ const routes = [
     path: '/admin/settings',
     name: 'admin-settings',
     component: AdminSettingsPage,
+    meta: { requiresAuth: true, requiresAdmin: true },
+  },
+  {
+    path: '/admin/security/events',
+    name: 'admin-security-events',
+    component: AdminSecurityEventsPage,
     meta: { requiresAuth: true, requiresAdmin: true },
   },
   {

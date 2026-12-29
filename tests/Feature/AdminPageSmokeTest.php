@@ -3,9 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Middleware\LogActivity;
-use App\Models\Admin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -39,12 +37,8 @@ class AdminPageSmokeTest extends TestCase
     #[DataProvider('adminPages')]
     public function test_active_admin_can_open_each_admin_page(string $name): void
     {
-        if ($name === 'admin.dashboard' && DB::getDriverName() === 'sqlite') {
-            $this->markTestSkipped('Dashboard queries require MySQL STR_TO_DATE; run this case against MySQL.');
-        }
-
         $this->withoutMiddleware(LogActivity::class);
-        $admin = Admin::firstOrFail();
+        $admin = $this->createTestAdmin();
         $admin->status = 'active';
         $admin->profile_photo_path = 'admin-photos/test.png';
         $admin->save();

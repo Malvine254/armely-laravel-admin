@@ -138,7 +138,7 @@ document.addEventListener('DOMContentLoaded', function () {
             })
             .then(function (result) {
                 message.className = 'footer-newsletter-message ' + (result.ok && result.json.success ? 'is-success' : 'is-error');
-                message.textContent = result.json.message || (result.ok ? 'You are subscribed.' : 'Unable to subscribe right now.');
+                message.textContent = result.json.message || (result.ok ? 'Check your email to confirm your subscription.' : 'Unable to subscribe right now.');
                 if (result.ok && result.json.success) {
                     form.reset();
                 }

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\AzureMailService;
+use App\Services\SecurityEventRecorder;
 use App\Services\NewsletterNotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
@@ -143,6 +144,7 @@ class EventRegistrationController extends Controller
         }
 
         if (!$this->verifyRecaptcha($data['g-recaptcha-response'], $request->ip())) {
+            app(SecurityEventRecorder::class)->recordCaptchaFailure($request, $data['work_email'], 'event-registration');
             if ($request->expectsJson()) {
                 throw ValidationException::withMessages([
                     'captcha' => ['reCAPTCHA verification failed. Please try again.'],

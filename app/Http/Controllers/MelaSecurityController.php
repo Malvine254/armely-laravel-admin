@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\AzureMailService;
 use App\Services\NewsletterNotificationService;
+use App\Services\SecurityEventRecorder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -48,6 +49,7 @@ class MelaSecurityController extends Controller
         }
 
         if (!$this->verifyRecaptcha($data['g-recaptcha-response'])) {
+            app(SecurityEventRecorder::class)->recordCaptchaFailure($request, $data['email'], 'mela-security');
             return $this->errorResponse($request, ['captcha' => ['reCAPTCHA verification failed. Please try again.']]);
         }
 

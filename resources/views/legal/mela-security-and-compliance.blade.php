@@ -74,6 +74,9 @@
         <section id="process">
           <h2>3. Request the documentation</h2>
           <p>Complete the form and we will immediately email you a secure download link for the full PDF. Your request is also logged so our team can follow up if you need additional materials.</p>
+          @error('access')
+            <p class="mela-legal-callout" role="alert">{{ $message }}</p>
+          @enderror
 
           <form id="mela-security-request-form" class="service-contact-form service-contact-form--card" method="post" novalidate>
             @csrf
@@ -240,6 +243,26 @@ form.service-contact-form .service-contact-note { text-align: center; margin-top
         })
         .then(function (data) {
             showMessage(data.message || 'Check your email for the secure download link.', false);
+            if (data.email_sent === false) {
+                let downloadUrl;
+                try {
+                    downloadUrl = typeof data.download_url === 'string' && data.download_url.trim()
+                        ? new URL(data.download_url, window.location.href)
+                        : null;
+                } catch (error) {
+                    downloadUrl = null;
+                }
+
+                if (messageEl && downloadUrl && downloadUrl.origin === window.location.origin
+                    && ['http:', 'https:'].includes(downloadUrl.protocol)) {
+                    const link = document.createElement('a');
+                    link.href = downloadUrl.href;
+                    link.textContent = 'Download the documentation';
+                    messageEl.append(' ', link);
+                } else {
+                    showMessage('Request received, but email delivery could not be confirmed. Please contact info@armely.com for help.', true);
+                }
+            }
             form.reset();
             if (siteKey && widgetId !== null) grecaptcha.reset(widgetId);
         })

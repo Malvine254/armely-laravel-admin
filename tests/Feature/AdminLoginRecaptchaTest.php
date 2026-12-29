@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Http\Middleware\LogActivity;
-use App\Models\Admin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
@@ -51,7 +50,7 @@ class AdminLoginRecaptchaTest extends TestCase
     public function test_missing_or_rejected_challenge_cannot_authenticate_or_lock_the_account(): void
     {
         Http::fake(['www.google.com/recaptcha/api/siteverify' => Http::response(['success' => false])]);
-        $admin = Admin::firstOrFail();
+        $admin = $this->createTestAdmin();
         $admin->update(['status' => 'active', 'password' => Hash::make('test-password')]);
         $credentials = ['email' => $admin->email, 'password' => 'test-password'];
 
@@ -65,7 +64,7 @@ class AdminLoginRecaptchaTest extends TestCase
     public function test_verified_challenge_allows_normal_login(): void
     {
         Http::fake(['www.google.com/recaptcha/api/siteverify' => Http::response(['success' => true])]);
-        $admin = Admin::firstOrFail();
+        $admin = $this->createTestAdmin();
         $admin->update(['status' => 'active', 'password' => Hash::make('test-password')]);
 
         $this->post(route('admin.login.post'), [

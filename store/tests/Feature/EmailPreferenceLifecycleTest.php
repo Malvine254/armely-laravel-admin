@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Services\UserEmailPreferenceService;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -31,6 +32,10 @@ class EmailPreferenceLifecycleTest extends TestCase
             $table->rememberToken();
             $table->timestamps();
         });
+        $migration = require database_path('migrations/2026_12_28_000003_create_security_events_table.php');
+        $migration->up();
+        $migration = require database_path('migrations/2026_12_28_000004_add_security_event_subject_fields.php');
+        $migration->up();
 
         Schema::create('email_preferences', function (Blueprint $table) {
             $table->id();
@@ -58,7 +63,7 @@ class EmailPreferenceLifecycleTest extends TestCase
             $table->string('email', 320)->nullable();
             $table->string('event_type', 32);
             $table->string('channel', 16)->default('email');
-            $table->string('reason', 64)->nullable();
+            $table->string('reason', 96)->nullable();
             $table->string('source', 64)->default('system');
             $table->json('metadata')->nullable();
             $table->timestamp('occurred_at');
@@ -156,6 +161,57 @@ class EmailPreferenceLifecycleTest extends TestCase
             'user_id' => $user->id,
             'event_type' => 'unsubscribe',
             'reason' => 'ai_marketing_opt_out',
+        ]);
+    }
+
+    public function test_public_unsubscribe_records_only_sanitized_security_events(): void
+    {
+        $user = User::query()->create([
+            'name' => 'Lifecycle User',
+            'email' => 'lifecycle@example.com',
+            'password' => 'password1234',
+            'status' => 'active',
+            'role' => 'customer',
+        ]);
+        DB::table('unsubscribe_tokens')->insert([
+            'user_id' => $user->id,
+            'email' => $user->email,
+            'token_hash' => hash('sha256', 'synthetic-unsubscribe-token'),
+            'scope' => 'marketing',
+            'expires_at' => now()->addDay(),
+            'used_at' => null,
+            'last_used_ip' => null,
+            'metadata' => json_encode([]),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->postJson('/api/v1/behavior/unsubscribe/synthetic-unsubscribe-token')
+            ->assertOk()->assertJsonPath('success', true);
+
+        $this->assertDatabaseHas('security_events', [
+            'event_type' => 'email_unsubscribe.attempted',
+            'outcome' => 'attempt',
+        ]);
+        $this->assertDatabaseHas('security_events', [
+            'event_type' => 'email_unsubscribe.succeeded',
+            'outcome' => 'success',
+            'actor_id' => $user->id,
+            'account_hash' => app(\App\Services\SecurityEventRecorder::class)->accountHash($user->email),
+        ]);
+        $this->assertDatabaseMissing('security_events', ['account_hash' => $user->email]);
+    }
+
+    public function test_unsubscribe_throttle_is_recorded(): void
+    {
+        config(['security.email_unsubscribe.source_per_minute' => 1]);
+
+        $this->postJson('/api/v1/behavior/unsubscribe/invalid-token')->assertNotFound();
+        $this->postJson('/api/v1/behavior/unsubscribe/invalid-token')->assertTooManyRequests();
+
+        $this->assertDatabaseHas('security_events', [
+            'event_type' => 'throttle.email_unsubscribe',
+            'outcome' => 'blocked',
         ]);
     }
 

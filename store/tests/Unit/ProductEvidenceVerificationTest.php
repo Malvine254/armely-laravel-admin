@@ -17,6 +17,7 @@ class ProductEvidenceVerificationTest extends TestCase
             'deployment' => 'test-vision',
             'api_version' => '2024-10-21',
         ]]);
+        config(['tdsynnex.bing.image_min_confidence' => 0.95]);
         Http::preventStrayRequests();
     }
 

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\AzureMailService;
+use App\Services\SecurityEventRecorder;
 use Illuminate\Database\QueryException;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Http\Request;
@@ -211,6 +212,7 @@ class CaseStudiesController extends Controller
         }
 
         if (!$this->verifyRecaptcha($data['g-recaptcha-response'])) {
+            app(SecurityEventRecorder::class)->recordCaptchaFailure($request, $data['email'], 'case-study');
             return $this->leadErrorResponse($request, ['captcha' => ['reCAPTCHA verification failed. Please try again.']]);
         }
 

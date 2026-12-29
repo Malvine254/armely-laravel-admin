@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\AzureMailService;
+use App\Services\SecurityEventRecorder;
 use App\Support\ReadingTime;
 use App\Support\ServiceUrl;
 use App\Support\CareerAvailability;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class HomeController extends Controller
@@ -849,6 +851,7 @@ class HomeController extends Controller
         }
 
         if (!$this->verifyRecaptcha($data['g-recaptcha-response'])) {
+            app(SecurityEventRecorder::class)->recordCaptchaFailure($request, $data['email'], 'consultation');
             return $request->expectsJson()
                 ? response()->json(['success' => false, 'message' => 'reCAPTCHA verification failed. Please try again.'], 400)
                 : back()->withErrors(['captcha' => 'reCAPTCHA verification failed. Please try again.'])->withInput();
@@ -1069,6 +1072,7 @@ class HomeController extends Controller
         }
 
         if (!$this->verifyRecaptcha($data['g-recaptcha-response'])) {
+            app(SecurityEventRecorder::class)->recordCaptchaFailure($request, $data['email'], 'career-application');
             if ($request->expectsJson()) {
                 return response()->json(['success' => false, 'message' => 'reCAPTCHA verification failed. Please try again.'], 400);
             }
@@ -1114,7 +1118,7 @@ class HomeController extends Controller
             
             // Store the file with error handling
             try {
-                $cvPath = $cvFile->store('cv_uploads', 'public');
+                $cvPath = $cvFile->store('cv_uploads', 'local');
                 
                 // Verify file was actually stored
                 if (!$cvPath) {
@@ -1122,25 +1126,16 @@ class HomeController extends Controller
                 }
                 
                 // Verify file exists at the expected location
-                $fullPath = storage_path('app/public/' . $cvPath);
-                if (!file_exists($fullPath)) {
+                if (!Storage::disk('local')->exists($cvPath)) {
                     Log::error('CV file not found after upload', [
-                        'expected_path' => $fullPath,
                         'cv_path' => $cvPath,
-                        'file_name' => $cvFile->getClientOriginalName(),
                     ]);
                     throw new \Exception('File was not stored correctly in the file system');
                 }
                 
-                // Generate accessible URL
-                $cvUrl = asset('storage/' . $cvPath);
-                
                 Log::info('CV file uploaded successfully', [
                     'cv_path' => $cvPath,
-                    'full_path' => $fullPath,
                     'file_size' => $cvFile->getSize(),
-                    'original_name' => $cvFile->getClientOriginalName(),
-                    'url' => $cvUrl,
                 ]);
             } catch (\Exception $e) {
                 Log::error('CV file upload failed', [
@@ -1150,7 +1145,7 @@ class HomeController extends Controller
                 ]);
                 
                 if ($request->expectsJson()) {
-                    return response()->json(['success' => false, 'message' => 'Failed to upload CV file. ' . $e->getMessage()], 500);
+                    return response()->json(['success' => false, 'message' => 'Failed to upload CV file. Please try again.'], 500);
                 }
                 return back()->withErrors(['cv' => 'Failed to upload CV file. Please try again.'])->withInput();
             }
@@ -1217,11 +1212,17 @@ class HomeController extends Controller
             $payload['id'] = is_numeric($maxId) ? ((int) $maxId + 1) : 1;
         }
 
+        $applicationId = null;
         try {
             if (Schema::hasTable('job_applications')) {
-                DB::table('job_applications')->insert($payload);
+                if (isset($payload['id'])) {
+                    DB::table('job_applications')->insert($payload);
+                    $applicationId = $payload['id'];
+                } else {
+                    $applicationId = DB::table('job_applications')->insertGetId($payload);
+                }
             } else {
-                Log::warning('job_applications table missing; skipping DB insert.');
+                throw new \RuntimeException('The job applications table is unavailable.');
             }
         } catch (\Throwable $e) {
             Log::error('Job application insert failed', ['error' => $e->getMessage()]);
@@ -1231,6 +1232,7 @@ class HomeController extends Controller
             return back()->withErrors(['form' => 'Failed to submit application. Please try again.'])->withInput();
         }
 
+        $cvUrl = $cvPath && $applicationId ? route('admin.career.cv', ['id' => $applicationId]) : null;
         $this->notifyJobApplicationViaGraph($emailData, $cvUrl);
         if ($request->expectsJson()) {
             return response()->json(['success' => true, 'message' => 'Application submitted successfully!']);
@@ -1282,6 +1284,7 @@ class HomeController extends Controller
             }
 
             if (!$this->verifyRecaptcha($data['g-recaptcha-response'])) {
+                app(SecurityEventRecorder::class)->recordCaptchaFailure($request, $data['email'], 'contact');
                 if ($request->expectsJson()) {
                     return response()->json(['success' => false, 'message' => 'reCAPTCHA verification failed. Please try again.'], 400);
                 }
@@ -2142,7 +2145,6 @@ class HomeController extends Controller
                 return;
             }
 
-            $cvSection = $cvUrl ? "<li><b>CV:</b> <a href='{$cvUrl}' target='_blank'>Download</a></li>" : '';
             $jobType = $payload['type'] ?? ($payload['role'] ?? 'Not specified');
             $jobId = $payload['job_id'] ?? 'Not specified';
 
@@ -2153,8 +2155,6 @@ class HomeController extends Controller
                 $cvUrlForEmail = rtrim(env('APP_URL', 'https://armely.com'), '/') . '/' . ltrim($cvUrl, '/');
             }
             
-            $cvSectionForEmail = $cvUrlForEmail ? "<p><b>Your uploaded CV:</b> <a href='{$cvUrlForEmail}' target='_blank'>Download</a></p>" : '';
-
             $adminBody = view('emails.jobs.admin-application-notification', [
                 'name' => (string) ($payload['name'] ?? ''),
                 'email' => (string) ($payload['email'] ?? ''),

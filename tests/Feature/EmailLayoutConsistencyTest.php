@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -30,7 +31,7 @@ class EmailLayoutConsistencyTest extends TestCase
         ];
     }
 
-    /** @dataProvider templates */
+    #[DataProvider('templates')]
     public function test_template_uses_shared_layout_and_escapes_visitor_text(string $template): void
     {
         $x = self::INJECTED;
